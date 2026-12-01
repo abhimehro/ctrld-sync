@@ -356,13 +356,16 @@ def _wait_out_pending_deletes(
 
     still_pending = _pending_deleted_names(snapshot, refreshed)
     if still_pending:
-        log.error(
-            "Deletes still pending after wait for profile %s: %s",
+        # Same-ID listings mean those folders were never removed (or the API
+        # has not dropped them yet). They are still present, so recovery must
+        # continue for *other* planned names that are already gone — not abort
+        # the whole restore (OCR C1/H1).
+        log.warning(
+            "Deletes still pending after wait for profile %s: %s "
+            "(treating as still present; restoring only missing folders)",
             sanitize_for_log(ctx.profile_id),
             sanitize_for_log(", ".join(still_pending)),
         )
-        # Signal incomplete recovery: keep snapshot (recovered < attempted).
-        return refreshed
     return refreshed
 
 
@@ -379,8 +382,8 @@ def recover_missing_folders(
 
     Returns ``(recovered_count, attempted_count)``. ``attempted_count == -1``
     means folder listing failed; callers must keep the snapshot and abort.
-    When recorded deletes are still visible by ID after a propagation wait,
-    returns ``(0, pending_count)`` so callers treat recovery as incomplete.
+    Recorded deletes that still list under their old IDs are treated as present
+    (no restore for those names); other missing planned folders are restored.
     """
     if existing_folders is None:
         existing_folders = _list_folders_or_fail(ctx, callbacks)
@@ -392,10 +395,6 @@ def recover_missing_folders(
     )
     if existing_folders is None:
         return 0, -1
-
-    still_pending = _pending_deleted_names(snapshot, existing_folders)
-    if still_pending:
-        return 0, len(still_pending)
 
     missing = _missing_planned_folders(snapshot, existing_folders)
     if not missing:
