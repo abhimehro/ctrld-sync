@@ -38,9 +38,12 @@ class DeletedFolderRecord:
 
 @dataclass(frozen=True, slots=True)
 class RecoverySnapshot:
-    """Disk-persisted recovery state for one profile sync."""
+    """Disk-persisted recovery state for one profile sync.
 
-    version: int
+    Schema version is stamped into the on-disk JSON payload (not stored as a
+    dataclass field) so loaders can reject unsupported formats.
+    """
+
     profile_id: str
     created_at: str
     deleted_folders: tuple[DeletedFolderRecord, ...]
@@ -65,7 +68,6 @@ def build_snapshot(
 ) -> RecoverySnapshot:
     """Build an in-memory recovery snapshot from planned apply data."""
     return RecoverySnapshot(
-        version=SNAPSHOT_VERSION,
         profile_id=profile_id,
         created_at=datetime.now(UTC).isoformat(),
         deleted_folders=tuple(
@@ -112,7 +114,8 @@ def _atomic_write_json(target: Path, payload: dict[str, Any]) -> None:
 def write_snapshot(snapshot: RecoverySnapshot, *, path: Path | None = None) -> Path:
     """Atomically persist a recovery snapshot with owner-only permissions."""
     target = path if path is not None else snapshot_path(snapshot.profile_id)
-    _atomic_write_json(target, asdict(snapshot))
+    payload = {"version": SNAPSHOT_VERSION, **asdict(snapshot)}
+    _atomic_write_json(target, payload)
     log.info(
         "Wrote recovery snapshot for profile %s (%d planned folder(s), %d delete(s))",
         sanitize_for_log(snapshot.profile_id),
@@ -234,18 +237,23 @@ def recover_missing_folders(
     ctx: SyncContext,
     snapshot: RecoverySnapshot,
     *,
+    process_folder: Callable[..., bool],
     existing_folders: dict[str, str] | None = None,
+    list_folders: Callable[..., dict[str, str]] | None = None,
 ) -> tuple[int, int]:
     """Recreate planned folders that are missing remotely.
 
+    Callers inject ``process_folder`` (and ``list_folders`` when needed) so this
+    module never imports ``sync.profile`` / ``sync.folders`` — avoiding a cycle.
+
     Returns ``(recovered_count, attempted_count)``.
     """
-    # Lazy imports avoid a sync package import cycle at module load time.
-    from sync.folders import list_existing_folders
-    from sync.profile import process_single_folder
-
     if existing_folders is None:
-        existing_folders = list_existing_folders(ctx.client, ctx.profile_id)
+        if list_folders is None:
+            raise TypeError(
+                "list_folders is required when existing_folders is omitted"
+            )
+        existing_folders = list_folders(ctx.client, ctx.profile_id)
 
     missing = _missing_planned_folders(snapshot, existing_folders)
     if not missing:
@@ -259,9 +267,7 @@ def recover_missing_folders(
     recovered = sum(
         1
         for folder_data in missing
-        if _restore_one_folder(
-            process_single_folder, ctx, folder_data, existing_folders
-        )
+        if _restore_one_folder(process_folder, ctx, folder_data, existing_folders)
     )
     log.warning(
         "Recovery finished for profile %s: restored %d/%d missing folder(s)",
@@ -314,7 +320,6 @@ def _snapshot_from_raw(raw: dict[str, Any]) -> RecoverySnapshot:
     )
     planned = tuple(raw["planned_folders"])
     return RecoverySnapshot(
-        version=int(raw["version"]),
         profile_id=str(raw["profile_id"]),
         created_at=str(raw["created_at"]),
         deleted_folders=deleted,

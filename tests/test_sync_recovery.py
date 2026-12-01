@@ -139,7 +139,7 @@ def test_process_single_folder_uses_apply_intents(monkeypatch):
     ]
 
 
-def test_recover_missing_folders_recreates_only_absent(monkeypatch):
+def test_recover_missing_folders_recreates_only_absent():
     snapshot = build_snapshot(
         "p",
         [_legacy_folder("Gone", ["a.example"]), _legacy_folder("Keep", ["b.example"])],
@@ -147,20 +147,17 @@ def test_recover_missing_folders_recreates_only_absent(monkeypatch):
     )
     processed: list[str] = []
 
-    monkeypatch.setattr(
-        sync.folders,
-        "list_existing_folders",
-        lambda *_args: {"Keep": "still-here"},
-    )
-
     def process(ctx, folder_data, intent=None):
         processed.append(folder_data["group"]["group"])
         return True
 
-    monkeypatch.setattr(sync.profile, "process_single_folder", process)
-
     ctx = SyncContext(profile_id="p", client=MagicMock(), existing_rules=set())
-    recovered, attempted = recover_missing_folders(ctx, snapshot)
+    recovered, attempted = recover_missing_folders(
+        ctx,
+        snapshot,
+        process_folder=process,
+        list_folders=lambda *_args: {"Keep": "still-here"},
+    )
     assert (recovered, attempted) == (1, 1)
     assert processed == ["Gone"]
 
@@ -179,18 +176,18 @@ def test_interrupt_between_delete_and_recreate_recovers(monkeypatch, tmp_path: P
     write_snapshot(snap)
 
     # Interrupt window: folders deleted, recreate never ran.
-    monkeypatch.setattr(sync.folders, "list_existing_folders", lambda *_args: {})
     restored: list[str] = []
 
     def process(ctx, folder_data, intent=None):
         restored.append(folder_data["group"]["group"].strip())
         return True
 
-    monkeypatch.setattr(sync.profile, "process_single_folder", process)
-
     ctx = SyncContext(profile_id="profile-x", client=MagicMock(), existing_rules=set())
     recovered, attempted = recover_missing_folders(
-        ctx, load_snapshot("profile-x")  # type: ignore[arg-type]
+        ctx,
+        load_snapshot("profile-x"),  # type: ignore[arg-type]
+        process_folder=process,
+        list_folders=lambda *_args: {},
     )
     assert recovered == attempted == 2
     assert set(restored) == {"Ads", "Malware"}
