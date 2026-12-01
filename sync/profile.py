@@ -14,6 +14,7 @@ from models import FolderData, SyncContext, SyncProfileOptions
 from sync import folders as folders_mod
 from sync.plan import ApplyFolderIntent, describe_apply_intents
 from sync.recovery import (
+    RecoveryCallbacks,
     build_snapshot,
     clear_snapshot,
     load_snapshot,
@@ -185,8 +186,10 @@ def _maybe_recover_stale_snapshot(
     recovered, attempted = recover_missing_folders(
         ctx,
         stale,
-        process_folder=process_single_folder,
-        list_folders=folders_mod.list_existing_folders,
+        RecoveryCallbacks(
+            process_folder=process_single_folder,
+            list_folders=folders_mod.list_existing_folders,
+        ),
     )
     if not attempted or recovered == attempted:
         clear_snapshot(profile_id)
@@ -232,8 +235,10 @@ def _recover_after_failed_apply(
     recovered, attempted = recover_missing_folders(
         ctx,
         snapshot,
-        process_folder=process_single_folder,
-        list_folders=folders_mod.list_existing_folders,
+        RecoveryCallbacks(
+            process_folder=process_single_folder,
+            list_folders=folders_mod.list_existing_folders,
+        ),
     )
     if attempted and recovered != attempted:
         return False

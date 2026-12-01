@@ -50,6 +50,14 @@ class RecoverySnapshot:
     planned_folders: tuple[FolderData, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class RecoveryCallbacks:
+    """Injected callables so recovery never imports profile/folders."""
+
+    process_folder: Callable[..., bool]
+    list_folders: Callable[..., dict[str, str]] | None = None
+
+
 def snapshot_path(profile_id: str, *, cache_dir: Path | None = None) -> Path:
     """Return the recovery snapshot path for a profile (cache dir, owner-only)."""
     # SECURITY: profile_id is constrained to a safe filename fragment so a
@@ -236,24 +244,22 @@ def _restore_one_folder(
 def recover_missing_folders(
     ctx: SyncContext,
     snapshot: RecoverySnapshot,
-    *,
-    process_folder: Callable[..., bool],
+    callbacks: RecoveryCallbacks,
     existing_folders: dict[str, str] | None = None,
-    list_folders: Callable[..., dict[str, str]] | None = None,
 ) -> tuple[int, int]:
     """Recreate planned folders that are missing remotely.
 
-    Callers inject ``process_folder`` (and ``list_folders`` when needed) so this
-    module never imports ``sync.profile`` / ``sync.folders`` — avoiding a cycle.
+    Callers inject ``callbacks`` so this module never imports ``sync.profile`` /
+    ``sync.folders`` — avoiding a cycle.
 
     Returns ``(recovered_count, attempted_count)``.
     """
     if existing_folders is None:
-        if list_folders is None:
+        if callbacks.list_folders is None:
             raise TypeError(
-                "list_folders is required when existing_folders is omitted"
+                "callbacks.list_folders is required when existing_folders is omitted"
             )
-        existing_folders = list_folders(ctx.client, ctx.profile_id)
+        existing_folders = callbacks.list_folders(ctx.client, ctx.profile_id)
 
     missing = _missing_planned_folders(snapshot, existing_folders)
     if not missing:
@@ -267,7 +273,9 @@ def recover_missing_folders(
     recovered = sum(
         1
         for folder_data in missing
-        if _restore_one_folder(process_folder, ctx, folder_data, existing_folders)
+        if _restore_one_folder(
+            callbacks.process_folder, ctx, folder_data, existing_folders
+        )
     )
     log.warning(
         "Recovery finished for profile %s: restored %d/%d missing folder(s)",
@@ -329,6 +337,7 @@ def _snapshot_from_raw(raw: dict[str, Any]) -> RecoverySnapshot:
 
 __all__ = [
     "DeletedFolderRecord",
+    "RecoveryCallbacks",
     "RecoverySnapshot",
     "SNAPSHOT_VERSION",
     "build_snapshot",

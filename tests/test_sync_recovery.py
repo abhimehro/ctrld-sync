@@ -12,6 +12,7 @@ import sync
 from models import FolderData, RuleAction, SyncContext, SyncProfileOptions
 from sync.plan import describe_apply_intents
 from sync.recovery import (
+    RecoveryCallbacks,
     build_snapshot,
     clear_snapshot,
     load_snapshot,
@@ -155,8 +156,10 @@ def test_recover_missing_folders_recreates_only_absent():
     recovered, attempted = recover_missing_folders(
         ctx,
         snapshot,
-        process_folder=process,
-        list_folders=lambda *_args: {"Keep": "still-here"},
+        RecoveryCallbacks(
+            process_folder=process,
+            list_folders=lambda *_args: {"Keep": "still-here"},
+        ),
     )
     assert (recovered, attempted) == (1, 1)
     assert processed == ["Gone"]
@@ -186,8 +189,10 @@ def test_interrupt_between_delete_and_recreate_recovers(monkeypatch, tmp_path: P
     recovered, attempted = recover_missing_folders(
         ctx,
         load_snapshot("profile-x"),  # type: ignore[arg-type]
-        process_folder=process,
-        list_folders=lambda *_args: {},
+        RecoveryCallbacks(
+            process_folder=process,
+            list_folders=lambda *_args: {},
+        ),
     )
     assert recovered == attempted == 2
     assert set(restored) == {"Ads", "Malware"}
