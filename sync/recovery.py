@@ -108,11 +108,12 @@ def _atomic_write_json(target: Path, payload: dict[str, Any]) -> None:
             dir=str(target.parent),
             encoding="utf-8",
         ) as handle:
+            # Capture path before write/sync so finally can clean up on failure.
+            temp_path = Path(handle.name)
             json.dump(payload, handle, separators=(",", ":"))
             handle.flush()
             os.fsync(handle.fileno())
             os.fchmod(handle.fileno(), 0o600)
-            temp_path = Path(handle.name)
         temp_path.replace(target)
         temp_path = None
     finally:
@@ -137,7 +138,7 @@ def _read_json_object(target: Path) -> dict[str, Any] | None:
     try:
         with open(target, encoding="utf-8") as handle:
             raw: Any = json.load(handle)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         log.warning(
             "Ignoring unreadable recovery snapshot %s: %s",
             sanitize_for_log(str(target)),
@@ -226,15 +227,14 @@ def _restore_one_folder(
         sanitize_for_log(ctx.profile_id),
     )
     try:
-        ok = bool(process_folder(ctx, folder_data))
-    except (OSError, RuntimeError, TypeError, ValueError, KeyError) as exc:
-        log.error(
-            "Recovery raised for folder %s: %s",
+        restored = bool(process_folder(ctx, folder_data))
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError):
+        log.exception(
+            "Recovery raised for folder %s",
             sanitize_for_log(name),
-            sanitize_for_log(exc),
         )
         return False
-    if not ok:
+    if not restored:
         log.error("Recovery failed for folder %s", sanitize_for_log(name))
         return False
     existing_folders[name] = existing_folders.get(name, "")

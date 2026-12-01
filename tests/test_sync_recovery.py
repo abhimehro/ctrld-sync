@@ -16,6 +16,7 @@ from sync.recovery import (
     build_snapshot,
     clear_snapshot,
     load_snapshot,
+    planned_folder_names,
     recover_missing_folders,
     snapshot_path,
     write_snapshot,
@@ -86,6 +87,9 @@ def test_load_snapshot_rejects_wrong_profile_and_malformed(tmp_path: Path):
     assert load_snapshot("a", path=path) is None
 
     path.write_text(json.dumps({"version": 1, "profile_id": "a"}), encoding="utf-8")
+    assert load_snapshot("a", path=path) is None
+
+    path.write_bytes(b"\xff\xfe not utf-8")
     assert load_snapshot("a", path=path) is None
 
 
@@ -345,3 +349,112 @@ def test_sync_profile_live_recovers_stale_snapshot_before_new_deletes(
     assert ok is True
     assert "OldGap" in recovered
     assert "Fresh" in recovered
+
+
+def _patch_snapshot_cache(monkeypatch, tmp_path: Path) -> None:
+    """Route profile recovery I/O through tmp_path for isolated tests."""
+    monkeypatch.setattr(sync.recovery, "get_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        sync.profile,
+        "write_snapshot",
+        lambda snap: write_snapshot(snap, path=tmp_path / "recovery-prof.json"),
+    )
+    monkeypatch.setattr(
+        sync.profile,
+        "load_snapshot",
+        lambda profile_id: load_snapshot(
+            profile_id, path=tmp_path / f"recovery-{profile_id}.json"
+        ),
+    )
+    monkeypatch.setattr(
+        sync.profile,
+        "clear_snapshot",
+        lambda profile_id: clear_snapshot(
+            profile_id, path=tmp_path / f"recovery-{profile_id}.json"
+        ),
+    )
+
+
+def test_incomplete_stale_recovery_aborts_before_prepare(monkeypatch, tmp_path: Path):
+    """Failed OldGap restore must keep the snapshot and skip the new plan."""
+    _patch_snapshot_cache(monkeypatch, tmp_path)
+
+    stale = build_snapshot(
+        "prof",
+        [_legacy_folder("OldGap", ["gap.example"])],
+        [("OldGap", "gone")],
+    )
+    write_snapshot(stale, path=tmp_path / "recovery-prof.json")
+
+    mock_client = MagicMock()
+    mock_client_ctx = MagicMock(
+        __enter__=lambda self: mock_client, __exit__=lambda *a: None
+    )
+    monkeypatch.setattr(sync, "create_client", lambda _token: mock_client_ctx)
+    monkeypatch.setattr(sync.folders, "list_existing_folders", lambda *_a: {})
+
+    prepare_calls: list[str] = []
+
+    def boom_prepare(*_args, **_kwargs):
+        prepare_calls.append("prepare")
+        raise AssertionError("prepare must not run after incomplete stale recovery")
+
+    monkeypatch.setattr(sync.profile, "_prepare_folders_and_rules", boom_prepare)
+    monkeypatch.setattr(
+        sync.profile,
+        "process_single_folder",
+        lambda *_a, **_k: False,
+    )
+
+    ok = sync.profile._sync_profile_live(
+        SyncProfileOptions(
+            profile_id="prof",
+            folder_urls=["https://example.com/fresh.json"],
+            token="tok",
+            no_delete=False,
+        ),
+        [_legacy_folder("Fresh", ["fresh.example"])],
+    )
+    assert ok is False
+    assert prepare_calls == []
+    remaining = load_snapshot("prof", path=tmp_path / "recovery-prof.json")
+    assert remaining is not None
+    assert planned_folder_names(remaining) == {"OldGap"}
+
+
+def test_no_delete_success_preserves_unresolved_snapshot(monkeypatch, tmp_path: Path):
+    """`--no-delete` must not clear an earlier unresolved recovery snapshot."""
+    _patch_snapshot_cache(monkeypatch, tmp_path)
+
+    stale = build_snapshot(
+        "prof",
+        [_legacy_folder("OldGap", ["gap.example"])],
+        [("OldGap", "gone")],
+    )
+    write_snapshot(stale, path=tmp_path / "recovery-prof.json")
+
+    mock_client = MagicMock()
+    mock_client_ctx = MagicMock(
+        __enter__=lambda self: mock_client, __exit__=lambda *a: None
+    )
+    monkeypatch.setattr(sync, "create_client", lambda _token: mock_client_ctx)
+    monkeypatch.setattr(
+        sync, "verify_access_and_get_folders", lambda *_a: {"Fresh": "f1"}
+    )
+    monkeypatch.setattr(sync, "get_all_existing_rules", lambda *_a: set())
+    monkeypatch.setattr(sync, "create_folder", lambda *_a: "new")
+    monkeypatch.setattr(sync, "push_rules", lambda *_a: True)
+
+    ok = sync.profile._sync_profile_live(
+        SyncProfileOptions(
+            profile_id="prof",
+            folder_urls=["https://example.com/fresh.json"],
+            token="tok",
+            no_delete=True,
+        ),
+        [_legacy_folder("Fresh", ["fresh.example"])],
+    )
+    assert ok is True
+    remaining = load_snapshot("prof", path=tmp_path / "recovery-prof.json")
+    assert remaining is not None
+    assert planned_folder_names(remaining) == {"OldGap"}

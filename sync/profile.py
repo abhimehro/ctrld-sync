@@ -166,11 +166,17 @@ def _maybe_recover_stale_snapshot(
     profile_id: str,
     existing_rules: set[str],
     batch_executor: concurrent.futures.Executor,
-) -> None:
-    """If a prior interrupted sync left a snapshot, restore any missing folders."""
+) -> bool:
+    """Restore leftovers from an interrupted sync.
+
+    Returns ``True`` when the live sync may continue (no snapshot, or every
+    missing folder was restored). Returns ``False`` when recovery was
+    incomplete so the caller can abort before preparation overwrites the
+    existing snapshot.
+    """
     stale = load_snapshot(profile_id)
     if stale is None:
-        return
+        return True
 
     sync.log.warning(
         "Found recovery snapshot from interrupted sync for profile %s (created %s)",
@@ -191,8 +197,17 @@ def _maybe_recover_stale_snapshot(
             list_folders=folders_mod.list_existing_folders,
         ),
     )
-    if not attempted or recovered == attempted:
-        clear_snapshot(profile_id)
+    if attempted and recovered != attempted:
+        sync.log.error(
+            "Stale recovery incomplete for profile %s (%d/%d); aborting before new sync",
+            sanitize_for_log(profile_id),
+            recovered,
+            attempted,
+        )
+        return False
+
+    clear_snapshot(profile_id)
+    return True
 
 
 def _log_sync_complete(success_count: int, total: int) -> None:
@@ -262,11 +277,17 @@ def _apply_folders_with_recovery(
     *,
     deletions_pending_recovery: bool,
 ) -> bool:
-    """Create/push folders; on failure after deletes, restore from snapshot."""
+    """Create/push folders; on failure after deletes, restore from snapshot.
+
+    Successful applies clear a snapshot only when this run owned it (wrote it
+    because deletes were planned). That preserves unresolved recovery data when
+    ``--no-delete`` skips stale recovery.
+    """
     total = len(folder_data_list)
     success_count, all_ok = _run_apply_phase(ctx, folder_data_list)
     if all_ok:
-        clear_snapshot(ctx.profile_id)
+        if deletions_pending_recovery:
+            clear_snapshot(ctx.profile_id)
         _log_sync_complete(success_count, total)
         return True
 
@@ -292,10 +313,10 @@ def _sync_profile_live(
     ):
         # Recover leftovers from a previously interrupted delete/recreate cycle
         # before starting a new destructive sequence.
-        if not options.no_delete:
-            _maybe_recover_stale_snapshot(
-                client, options.profile_id, set(), shared_executor
-            )
+        if not options.no_delete and not _maybe_recover_stale_snapshot(
+            client, options.profile_id, set(), shared_executor
+        ):
+            return False
 
         prep = _FolderPreparationContext(
             client=client,
