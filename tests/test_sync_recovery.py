@@ -502,8 +502,8 @@ def test_incomplete_stale_recovery_aborts_before_prepare(
     )
 
 
-def test_pending_delete_ids_wait_before_recovery_complete(monkeypatch, tmp_path: Path):
-    """Old folder IDs still listed must wait; still-pending keeps the snapshot."""
+def test_pending_delete_ids_wait_then_treat_as_present(monkeypatch, tmp_path: Path):
+    """Old IDs still listed: wait for propagation, then treat as present (OCR H1)."""
     monkeypatch.setattr(sync.recovery, "get_cache_dir", lambda: tmp_path)
     waits: list[str] = []
     monkeypatch.setattr(sync, "countdown_timer", lambda *_a, **_k: waits.append("wait"))
@@ -515,20 +515,57 @@ def test_pending_delete_ids_wait_before_recovery_complete(monkeypatch, tmp_path:
     )
     write_snapshot(snapshot)
     ctx = SyncContext(profile_id="prof", client=MagicMock(), existing_rules=set())
+    process_calls: list[str] = []
 
     recovered, attempted = recover_missing_folders(
         ctx,
         snapshot,
         RecoveryCallbacks(
-            process_folder=lambda *_a, **_k: True,
+            process_folder=lambda *_a, **_k: process_calls.append("process") or True,
             list_folders=lambda *_a: {"Ads": "old-id"},
             wait_for_propagation=lambda: waits.append("propagate"),
         ),
     )
     assert waits == ["propagate"]
-    assert recovered == 0
-    assert attempted == 1
-    assert load_snapshot("prof") is not None
+    assert process_calls == []
+    assert (recovered, attempted) == (0, 0)
+
+
+def test_pending_delete_does_not_block_restore_of_already_missing(
+    monkeypatch, tmp_path: Path
+):
+    """Still-pending B must not skip restore of already-deleted A (OCR C1)."""
+    monkeypatch.setattr(sync.recovery, "get_cache_dir", lambda: tmp_path)
+    waits: list[str] = []
+    restored: list[str] = []
+
+    snapshot = build_snapshot(
+        "prof",
+        [
+            _legacy_folder("A", ["a.example"]),
+            _legacy_folder("B", ["b.example"]),
+        ],
+        [("A", "id-a"), ("B", "id-b")],
+    )
+    ctx = SyncContext(profile_id="prof", client=MagicMock(), existing_rules=set())
+
+    def process_folder(_ctx, folder_data, *_a, **_k):
+        restored.append(folder_data["group"]["group"])
+        return True
+
+    recovered, attempted = recover_missing_folders(
+        ctx,
+        snapshot,
+        RecoveryCallbacks(
+            process_folder=process_folder,
+            # A already gone; B still listed under the pre-delete ID.
+            list_folders=lambda *_a: {"B": "id-b"},
+            wait_for_propagation=lambda: waits.append("propagate"),
+        ),
+    )
+    assert waits == ["propagate"]
+    assert restored == ["A"]
+    assert (recovered, attempted) == (1, 1)
 
 
 def test_listing_failure_does_not_mass_recreate(monkeypatch, tmp_path: Path):
