@@ -10,7 +10,15 @@ import httpx
 import config
 import sync
 from display import pluralize, print_plan_details
-from models import FolderData, RuleAction, SyncContext, SyncProfileOptions
+from models import FolderData, SyncContext, SyncProfileOptions
+from sync.plan import ApplyFolderIntent, describe_apply_intents
+from sync.recovery import (
+    build_snapshot,
+    clear_snapshot,
+    load_snapshot,
+    recover_missing_folders,
+    write_snapshot,
+)
 from validation import sanitize_for_log
 
 
@@ -22,6 +30,16 @@ class _FolderPreparationContext:
     profile_id: str
     shared_executor: concurrent.futures.ThreadPoolExecutor
     no_delete: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedFolders:
+    """Result of access check, optional deletes, and existing-rule scan."""
+
+    existing_folders: dict[str, str]
+    existing_rules: set[str]
+    deleted_folders: list[tuple[str, str]]
+    deletion_occurred: bool
 
 
 def _partition_folders_for_deletion(
@@ -102,13 +120,14 @@ def _resolve_rules_future(
 def _prepare_folders_and_rules(
     prep: _FolderPreparationContext,
     folder_data_list: list[FolderData],
-) -> tuple[dict[str, str] | None, set[str]]:
+) -> _PreparedFolders | None:
     """
-    Verifies access, deletes old folders, and fetches existing rules in background.
+    Verifies access, snapshots planned deletes, deletes old folders, and
+    fetches existing rules in background.
     """
     existing_folders = sync.verify_access_and_get_folders(prep.client, prep.profile_id)
     if existing_folders is None:
-        return None, set()
+        return None
 
     folders_to_delete, folders_to_scan = _partition_folders_for_deletion(
         prep, folder_data_list, existing_folders
@@ -117,12 +136,115 @@ def _prepare_folders_and_rules(
         sync.get_all_existing_rules, prep.client, prep.profile_id, folders_to_scan
     )
 
+    deletion_occurred = False
+    deleted_folders: list[tuple[str, str]] = []
+
     if not prep.no_delete and folders_to_delete:
+        # SECURITY: Persist planned payloads *before* destructive deletes so a
+        # mid-sequence crash remains recoverable from local snapshot state.
+        snapshot = build_snapshot(
+            prep.profile_id, folder_data_list, folders_to_delete
+        )
+        write_snapshot(snapshot)
+        deleted_folders = list(folders_to_delete)
         deletion_occurred = _delete_folders(prep, folders_to_delete, existing_folders)
         _wait_for_deletions(deletion_occurred)
 
     existing_rules = _resolve_rules_future(existing_rules_future)
-    return existing_folders, existing_rules
+    return _PreparedFolders(
+        existing_folders=existing_folders,
+        existing_rules=existing_rules,
+        deleted_folders=deleted_folders,
+        deletion_occurred=deletion_occurred,
+    )
+
+
+def _maybe_recover_stale_snapshot(
+    client: httpx.Client,
+    profile_id: str,
+    existing_rules: set[str],
+    batch_executor: concurrent.futures.Executor,
+) -> None:
+    """If a prior interrupted sync left a snapshot, restore any missing folders."""
+    stale = load_snapshot(profile_id)
+    if stale is None:
+        return
+
+    sync.log.warning(
+        "Found recovery snapshot from interrupted sync for profile %s (created %s)",
+        sanitize_for_log(profile_id),
+        sanitize_for_log(stale.get("created_at", "unknown")),
+    )
+    ctx = SyncContext(
+        profile_id=profile_id,
+        client=client,
+        existing_rules=existing_rules,
+        batch_executor=batch_executor,
+    )
+    recovered, attempted = recover_missing_folders(ctx, stale)
+    if attempted and recovered == attempted:
+        clear_snapshot(profile_id)
+    elif attempted == 0:
+        # Snapshot exists but nothing is missing — safe to clear.
+        clear_snapshot(profile_id)
+
+
+def _apply_folders_with_recovery(
+    ctx: SyncContext,
+    folder_data_list: list[FolderData],
+    *,
+    deletions_pending_recovery: bool,
+) -> bool:
+    """Create/push folders; on failure after deletes, restore from snapshot."""
+    try:
+        success_count = _process_folders(ctx, folder_data_list)
+        all_ok = success_count == len(folder_data_list)
+    except Exception as exc:
+        sync.log.error(
+            "Apply phase failed for profile %s: %s",
+            sanitize_for_log(ctx.profile_id),
+            sanitize_for_log(exc),
+        )
+        all_ok = False
+        success_count = 0
+
+    if all_ok:
+        clear_snapshot(ctx.profile_id)
+        sync.log.info(
+            f"Sync complete: {success_count}/{len(folder_data_list)} {pluralize(len(folder_data_list), 'folder')} processed successfully"
+        )
+        return True
+
+    if deletions_pending_recovery:
+        snapshot = load_snapshot(ctx.profile_id)
+        if snapshot is not None:
+            sync.log.warning(
+                "Apply incomplete after deletions; attempting snapshot recovery for profile %s",
+                sanitize_for_log(ctx.profile_id),
+            )
+            recovered, attempted = recover_missing_folders(ctx, snapshot)
+            if attempted == 0 or recovered == attempted:
+                clear_snapshot(ctx.profile_id)
+                if recovered:
+                    sync.log.warning(
+                        "Recovered incomplete sync for profile %s via snapshot "
+                        "(%d folder(s) restored)",
+                        sanitize_for_log(ctx.profile_id),
+                        recovered,
+                    )
+                # Re-count only when recovery restored every missing folder.
+                if recovered == attempted and success_count + recovered >= len(
+                    folder_data_list
+                ):
+                    sync.log.info(
+                        f"Sync complete: {len(folder_data_list)}/{len(folder_data_list)} {pluralize(len(folder_data_list), 'folder')} processed successfully"
+                    )
+                    return True
+
+    sync.log.info(
+        f"Sync complete: {success_count}/{len(folder_data_list)} {pluralize(len(folder_data_list), 'folder')} processed successfully"
+    )
+    return False
 
 
 def _sync_profile_live(
@@ -136,73 +258,58 @@ def _sync_profile_live(
         ) as shared_executor,
         sync.create_client(options.token) as client,
     ):
+        # Recover leftovers from a previously interrupted delete/recreate cycle
+        # before starting a new destructive sequence.
+        if not options.no_delete:
+            _maybe_recover_stale_snapshot(
+                client, options.profile_id, set(), shared_executor
+            )
+
         prep = _FolderPreparationContext(
             client=client,
             profile_id=options.profile_id,
             shared_executor=shared_executor,
             no_delete=options.no_delete,
         )
-        existing_folders_and_rules = _prepare_folders_and_rules(prep, folder_data_list)
-        if existing_folders_and_rules[0] is None:
+        prepared = _prepare_folders_and_rules(prep, folder_data_list)
+        if prepared is None:
             return False
-        existing_folders, existing_rules = existing_folders_and_rules
 
         ctx = SyncContext(
             profile_id=options.profile_id,
             client=client,
-            existing_rules=existing_rules,
+            existing_rules=prepared.existing_rules,
             batch_executor=shared_executor,
         )
 
-        success_count = _process_folders(ctx, folder_data_list)
-
-    sync.log.info(
-        f"Sync complete: {success_count}/{len(folder_data_list)} {pluralize(len(folder_data_list), 'folder')} processed successfully"
-    )
-    return success_count == len(folder_data_list)
+        return _apply_folders_with_recovery(
+            ctx,
+            folder_data_list,
+            deletions_pending_recovery=bool(prepared.deleted_folders)
+            or prepared.deletion_occurred,
+        )
 
 
 def _process_single_folder(
     ctx: SyncContext,
     folder_data: FolderData,
+    intent: ApplyFolderIntent | None = None,
 ) -> bool:
-    grp = folder_data["group"]
-    name = grp["group"].strip()
+    if intent is None:
+        intent = describe_apply_intents([folder_data])[0]
 
-    # Client is now passed in, reusing the connection
-    main_do = grp.get("action", {}).get("do", 0)
-    main_status = grp.get("action", {}).get("status", 1)
-    main_action = RuleAction(do=main_do, status=main_status)
-
-    folder_id = sync.create_folder(ctx, name, main_action)
+    folder_id = sync.create_folder(ctx, intent.name, intent.main_action)
     if not folder_id:
         return False
 
     folder_success = True
-    if "rule_groups" in folder_data:
-        for rule_group in folder_data["rule_groups"]:
-            action_data = rule_group.get("action", {})
-            action = RuleAction(
-                do=action_data.get("do", 0),
-                status=action_data.get("status", 1),
-            )
-            hostnames = [pk for r in rule_group.get("rules", []) if (pk := r.get("PK"))]
-            if not sync.push_rules(
-                ctx,
-                name,
-                folder_id,
-                action,
-                hostnames,
-            ):
-                folder_success = False
-    else:
-        hostnames = [pk for r in folder_data.get("rules", []) if (pk := r.get("PK"))]
+    for batch in intent.batches:
         if not sync.push_rules(
             ctx,
-            name,
+            intent.name,
             folder_id,
-            main_action,
-            hostnames,
+            batch.action,
+            batch.hostnames,
         ):
             folder_success = False
 
@@ -214,13 +321,16 @@ def _process_folders(
     folder_data_list: list[FolderData],
 ) -> int:
     """Process folders serially (max_workers=1) and return the success count."""
+    intents = describe_apply_intents(folder_data_list)
     success_count = 0
     # CRITICAL FIX: Switch to Serial Processing (1 worker)
     # This prevents API rate limits and ensures stability for large folders.
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
         future_to_folder = {
-            executor.submit(sync._process_single_folder, ctx, folder_data): folder_data
-            for folder_data in folder_data_list
+            executor.submit(
+                sync._process_single_folder, ctx, folder_data, intent
+            ): folder_data
+            for folder_data, intent in zip(folder_data_list, intents, strict=True)
         }
 
         for future in concurrent.futures.as_completed(future_to_folder):

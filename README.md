@@ -25,8 +25,12 @@ See [CHANGELOG.md](CHANGELOG.md) for a full list of changes between versions.
 ## What it does
 
 1. Downloads the current JSON block-lists.
-2. Deletes any existing folders with the same names.
-3. Re-creates the folders and pushes all rules in batches.
+2. Writes a local recovery snapshot of the planned folders (before any deletes).
+3. Deletes any existing folders with the same names.
+4. Re-creates the folders and pushes all rules in batches.
+5. If the recreate/apply phase fails (or a prior run was interrupted), restores
+   missing folders from the recovery snapshot so the remote profile is not left
+   in an unrecoverable incomplete state.
 
 ## Quick start
 
