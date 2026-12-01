@@ -93,7 +93,8 @@ def _acquire_exclusive_lock(fd: int) -> None:
 
         while True:
             try:
-                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                # msvcrt locking APIs are Windows-only; stubs omit them on Linux.
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)  # type: ignore[attr-defined]
                 return
             except OSError:
                 time.sleep(0.1)
@@ -107,7 +108,7 @@ def _release_exclusive_lock(fd: int) -> None:
         import msvcrt
 
         try:
-            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)  # type: ignore[attr-defined]
         except OSError:
             pass
         return

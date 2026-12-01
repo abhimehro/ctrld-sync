@@ -8,6 +8,8 @@ from concurrent.futures import Future
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import pytest
+
 import sync
 from models import FolderData, RuleAction, SyncContext, SyncProfileOptions
 from sync.plan import describe_apply_intents
@@ -418,8 +420,18 @@ def _patch_snapshot_cache(monkeypatch, tmp_path: Path) -> None:
     )
 
 
-def test_incomplete_stale_recovery_aborts_before_prepare(monkeypatch, tmp_path: Path):
-    """Failed OldGap restore must keep the snapshot and skip the new plan."""
+def _assert_incomplete_stale_recovery_aborts(
+    monkeypatch,
+    tmp_path: Path,
+    *,
+    no_delete: bool,
+    existing_rules: set[str],
+) -> None:
+    """Shared fixture path: unresolved OldGap keeps the journal and skips prepare.
+
+    Covers both delete-enabled and ``--no-delete`` live syncs so the abort
+    contract stays identical without duplicating the arrange/act/assert body.
+    """
     _patch_snapshot_cache(monkeypatch, tmp_path)
 
     stale = build_snapshot(
@@ -436,7 +448,12 @@ def test_incomplete_stale_recovery_aborts_before_prepare(monkeypatch, tmp_path: 
     monkeypatch.setattr(sync, "create_client", lambda _token: mock_client_ctx)
     monkeypatch.setattr(sync.folders, "verify_access_and_get_folders", lambda *_a: {})
     monkeypatch.setattr(sync, "verify_access_and_get_folders", lambda *_a: {})
-    monkeypatch.setattr(sync, "get_all_existing_rules", lambda *_a: set())
+    monkeypatch.setattr(
+        sync, "get_all_existing_rules", lambda *_a: set(existing_rules)
+    )
+    monkeypatch.setattr(
+        sync.profile, "process_single_folder", lambda *_a, **_k: False
+    )
 
     prepare_calls: list[str] = []
 
@@ -445,18 +462,13 @@ def test_incomplete_stale_recovery_aborts_before_prepare(monkeypatch, tmp_path: 
         raise AssertionError("prepare must not run after incomplete stale recovery")
 
     monkeypatch.setattr(sync.profile, "_prepare_folders_and_rules", boom_prepare)
-    monkeypatch.setattr(
-        sync.profile,
-        "process_single_folder",
-        lambda *_a, **_k: False,
-    )
 
     ok = sync.profile._sync_profile_live(
         SyncProfileOptions(
             profile_id="prof",
             folder_urls=["https://example.com/fresh.json"],
             token="tok",
-            no_delete=False,
+            no_delete=no_delete,
         ),
         [_legacy_folder("Fresh", ["fresh.example"])],
     )
@@ -467,50 +479,27 @@ def test_incomplete_stale_recovery_aborts_before_prepare(monkeypatch, tmp_path: 
     assert planned_folder_names(remaining) == {"OldGap"}
 
 
-def test_no_delete_incomplete_recovery_preserves_snapshot(monkeypatch, tmp_path: Path):
-    """`--no-delete` still recovers; unresolved snapshots abort before apply."""
-    _patch_snapshot_cache(monkeypatch, tmp_path)
-
-    stale = build_snapshot(
-        "prof",
-        [_legacy_folder("OldGap", ["gap.example"])],
-        [("OldGap", "gone")],
+@pytest.mark.parametrize(
+    ("no_delete", "existing_rules"),
+    [
+        (False, set()),
+        (True, {"keep.example"}),
+    ],
+    ids=["with-delete", "no-delete"],
+)
+def test_incomplete_stale_recovery_aborts_before_prepare(
+    monkeypatch,
+    tmp_path: Path,
+    no_delete: bool,
+    existing_rules: set[str],
+):
+    """Failed OldGap restore keeps the snapshot and skips prepare (both delete modes)."""
+    _assert_incomplete_stale_recovery_aborts(
+        monkeypatch,
+        tmp_path,
+        no_delete=no_delete,
+        existing_rules=existing_rules,
     )
-    write_snapshot(stale, path=tmp_path / "recovery-prof.json")
-
-    mock_client = MagicMock()
-    mock_client_ctx = MagicMock(
-        __enter__=lambda self: mock_client, __exit__=lambda *a: None
-    )
-    monkeypatch.setattr(sync, "create_client", lambda _token: mock_client_ctx)
-    monkeypatch.setattr(sync.folders, "verify_access_and_get_folders", lambda *_a: {})
-    monkeypatch.setattr(sync, "verify_access_and_get_folders", lambda *_a: {})
-    monkeypatch.setattr(sync, "get_all_existing_rules", lambda *_a: {"keep.example"})
-    monkeypatch.setattr(
-        sync.profile, "process_single_folder", lambda *_a, **_k: False
-    )
-
-    prepare_calls: list[str] = []
-    monkeypatch.setattr(
-        sync.profile,
-        "_prepare_folders_and_rules",
-        lambda *_a, **_k: prepare_calls.append("prepare") or None,
-    )
-
-    ok = sync.profile._sync_profile_live(
-        SyncProfileOptions(
-            profile_id="prof",
-            folder_urls=["https://example.com/fresh.json"],
-            token="tok",
-            no_delete=True,
-        ),
-        [_legacy_folder("Fresh", ["fresh.example"])],
-    )
-    assert ok is False
-    assert prepare_calls == []
-    remaining = load_snapshot("prof", path=tmp_path / "recovery-prof.json")
-    assert remaining is not None
-    assert planned_folder_names(remaining) == {"OldGap"}
 
 
 def test_pending_delete_ids_wait_before_recovery_complete(monkeypatch, tmp_path: Path):
