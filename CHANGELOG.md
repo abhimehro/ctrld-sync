@@ -181,6 +181,8 @@
 
 **Merged pull requests:**
 
+- feat\(sync\): recover incomplete Control D sync after delete/recreate [\#1453](https://github.com/abhimehro/ctrld-sync/pull/1453) ([abhimehro](https://github.com/abhimehro))
+- chore\(ci\): remove pull\_request/issues triggers from copilot-setup-steps.yml [\#1437](https://github.com/abhimehro/ctrld-sync/pull/1437) ([abhimehro](https://github.com/abhimehro))
 - chore\(qa\): simplify temp plan file cleanup and drop redundant profile count calculation [\#1435](https://github.com/abhimehro/ctrld-sync/pull/1435) ([abhimehro](https://github.com/abhimehro))
 - chore\(deps\): bump types-pyyaml from 6.0.12.20260906 to 6.0.12.20261111 [\#1418](https://github.com/abhimehro/ctrld-sync/pull/1418) ([dependabot[bot]](https://github.com/apps/dependabot))
 - chore\(deps\): bump ruff from 0.17.3 to 0.17.4 [\#1417](https://github.com/abhimehro/ctrld-sync/pull/1417) ([dependabot[bot]](https://github.com/apps/dependabot))
