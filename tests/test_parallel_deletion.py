@@ -44,7 +44,7 @@ def test_delete_workers_constant_exists(mock_env):
     assert main.DELETE_WORKERS == 3  # Conservative value for rate limiting
 
 
-def test_parallel_deletion_uses_threadpool(mock_env, monkeypatch):
+def test_parallel_deletion_uses_threadpool(mock_env, monkeypatch, tmp_path):
     """Test that parallel deletion uses ThreadPoolExecutor with correct workers."""
     import main
 
@@ -63,6 +63,8 @@ def test_parallel_deletion_uses_threadpool(mock_env, monkeypatch):
     monkeypatch.setattr(sync, "get_all_existing_rules", lambda *args: set())
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: None)
     monkeypatch.setattr(sync, "_process_single_folder", lambda *args: True)
+    monkeypatch.setattr(sync.recovery, "get_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(sync.profile, "load_snapshot", lambda *_a, **_k: None)
     # Mock validation functions with cache_clear methods
     mock_validate = MagicMock(return_value=True)
     mock_validate.cache_clear = MagicMock()
@@ -113,7 +115,7 @@ def test_parallel_deletion_uses_threadpool(mock_env, monkeypatch):
     )
 
 
-def test_parallel_deletion_handles_exceptions(mock_env, monkeypatch):
+def test_parallel_deletion_handles_exceptions(mock_env, monkeypatch, tmp_path):
     """Test that exceptions during parallel deletion are properly handled and logged."""
     import main
 
@@ -137,6 +139,8 @@ def test_parallel_deletion_handles_exceptions(mock_env, monkeypatch):
     monkeypatch.setattr(sync, "get_all_existing_rules", lambda *args: set())
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: None)
     monkeypatch.setattr(sync, "_process_single_folder", lambda *args: True)
+    monkeypatch.setattr(sync.recovery, "get_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(sync.profile, "load_snapshot", lambda *_a, **_k: None)
 
     # Mock validation functions with cache_clear methods
     mock_validate = MagicMock(return_value=True)
@@ -177,7 +181,7 @@ def test_parallel_deletion_handles_exceptions(mock_env, monkeypatch):
     assert "Folder1" in logged_message or "[REDACTED]" in logged_message
 
 
-def test_parallel_deletion_sanitizes_exception(mock_env, monkeypatch):
+def test_parallel_deletion_sanitizes_exception(mock_env, monkeypatch, tmp_path):
     """Test that exception messages are sanitized before logging."""
     import main
 
@@ -201,6 +205,8 @@ def test_parallel_deletion_sanitizes_exception(mock_env, monkeypatch):
     monkeypatch.setattr(sync, "get_all_existing_rules", lambda *args: set())
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: None)
     monkeypatch.setattr(sync, "_process_single_folder", lambda *args: True)
+    monkeypatch.setattr(sync.recovery, "get_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(sync.profile, "load_snapshot", lambda *_a, **_k: None)
 
     # Mock validation functions with cache_clear methods
     mock_validate = MagicMock(return_value=True)
