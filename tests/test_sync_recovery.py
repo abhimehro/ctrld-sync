@@ -190,9 +190,11 @@ def test_interrupt_between_delete_and_recreate_recovers(monkeypatch, tmp_path: P
         return True
 
     ctx = SyncContext(profile_id="profile-x", client=MagicMock(), existing_rules=set())
+    snapshot = load_snapshot("profile-x")
+    assert snapshot is not None
     recovered, attempted = recover_missing_folders(
         ctx,
-        load_snapshot("profile-x"),  # type: ignore[arg-type]
+        snapshot,
         RecoveryCallbacks(
             process_folder=process,
             list_folders=lambda *_args: {},
@@ -202,16 +204,32 @@ def test_interrupt_between_delete_and_recreate_recovers(monkeypatch, tmp_path: P
     assert set(restored) == {"Ads", "Malware"}
 
 
+def test_recover_entry_points_guard_missing_snapshot(monkeypatch, tmp_path: Path):
+    """Production callers must no-op when load_snapshot returns None."""
+    monkeypatch.setattr(sync.recovery, "get_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(sync.profile, "load_snapshot", lambda *_a, **_k: None)
+
+    assert (
+        sync.profile._maybe_recover_stale_snapshot(
+            MagicMock(), "prof", set(), MagicMock()
+        )
+        is True
+    )
+    ctx = SyncContext(profile_id="prof", client=MagicMock(), existing_rules=set())
+    assert sync.profile._recover_after_failed_apply(ctx, 0, 1) is False
+
+
 def test_apply_failure_after_delete_triggers_recovery(monkeypatch, tmp_path: Path):
     """Live apply that fails after deletions restores missing folders."""
     monkeypatch.setattr(sync.recovery, "get_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(sync, "countdown_timer", lambda *_a, **_k: None)
 
     planned = [_legacy_folder("Ads", ["ads.example"])]
     write_snapshot(build_snapshot("prof", planned, [("Ads", "old")]))
 
     ctx = SyncContext(profile_id="prof", client=MagicMock(), existing_rules=set())
     monkeypatch.setattr(sync.profile, "_process_folders", lambda *_args: 0)
-    monkeypatch.setattr(sync.folders, "list_existing_folders", lambda *_args: {})
+    monkeypatch.setattr(sync, "verify_access_and_get_folders", lambda *_a: {})
 
     restored: list[str] = []
 
@@ -226,6 +244,28 @@ def test_apply_failure_after_delete_triggers_recovery(monkeypatch, tmp_path: Pat
     )
     assert ok is True
     assert restored == ["Ads"]
+    assert load_snapshot("prof") is None
+
+
+def test_apply_unexpected_exception_still_recovers(monkeypatch, tmp_path: Path):
+    """Unexpected apply Exception must still reach snapshot recovery."""
+    monkeypatch.setattr(sync.recovery, "get_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(sync, "countdown_timer", lambda *_a, **_k: None)
+    planned = [_legacy_folder("Ads", ["ads.example"])]
+    write_snapshot(build_snapshot("prof", planned, [("Ads", "old")]))
+    ctx = SyncContext(profile_id="prof", client=MagicMock(), existing_rules=set())
+
+    def boom(*_a, **_k):
+        raise AttributeError("unexpected apply failure")
+
+    monkeypatch.setattr(sync.profile, "_process_folders", boom)
+    monkeypatch.setattr(sync, "verify_access_and_get_folders", lambda *_a: {})
+    monkeypatch.setattr(sync.profile, "process_single_folder", lambda *_a, **_k: True)
+
+    ok = sync.profile._apply_folders_with_recovery(
+        ctx, planned, deletions_pending_recovery=True
+    )
+    assert ok is True
     assert load_snapshot("prof") is None
 
 
@@ -294,7 +334,9 @@ def test_sync_profile_live_recovers_stale_snapshot_before_new_deletes(
         __enter__=lambda self: mock_client, __exit__=lambda *a: None
     )
     monkeypatch.setattr(sync, "create_client", lambda _token: mock_client_ctx)
-    monkeypatch.setattr(sync.folders, "list_existing_folders", lambda *_a: {})
+    monkeypatch.setattr(
+        sync.folders, "verify_access_and_get_folders", lambda *_a: {"Fresh": "f1"}
+    )
     monkeypatch.setattr(
         sync, "verify_access_and_get_folders", lambda *_a: {"Fresh": "f1"}
     )
@@ -354,6 +396,7 @@ def test_sync_profile_live_recovers_stale_snapshot_before_new_deletes(
 def _patch_snapshot_cache(monkeypatch, tmp_path: Path) -> None:
     """Route profile recovery I/O through tmp_path for isolated tests."""
     monkeypatch.setattr(sync.recovery, "get_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(sync, "countdown_timer", lambda *_a, **_k: None)
     monkeypatch.setattr(
         sync.profile,
         "write_snapshot",
@@ -391,7 +434,9 @@ def test_incomplete_stale_recovery_aborts_before_prepare(monkeypatch, tmp_path: 
         __enter__=lambda self: mock_client, __exit__=lambda *a: None
     )
     monkeypatch.setattr(sync, "create_client", lambda _token: mock_client_ctx)
-    monkeypatch.setattr(sync.folders, "list_existing_folders", lambda *_a: {})
+    monkeypatch.setattr(sync.folders, "verify_access_and_get_folders", lambda *_a: {})
+    monkeypatch.setattr(sync, "verify_access_and_get_folders", lambda *_a: {})
+    monkeypatch.setattr(sync, "get_all_existing_rules", lambda *_a: set())
 
     prepare_calls: list[str] = []
 
@@ -422,8 +467,8 @@ def test_incomplete_stale_recovery_aborts_before_prepare(monkeypatch, tmp_path: 
     assert planned_folder_names(remaining) == {"OldGap"}
 
 
-def test_no_delete_success_preserves_unresolved_snapshot(monkeypatch, tmp_path: Path):
-    """`--no-delete` must not clear an earlier unresolved recovery snapshot."""
+def test_no_delete_incomplete_recovery_preserves_snapshot(monkeypatch, tmp_path: Path):
+    """`--no-delete` still recovers; unresolved snapshots abort before apply."""
     _patch_snapshot_cache(monkeypatch, tmp_path)
 
     stale = build_snapshot(
@@ -438,12 +483,19 @@ def test_no_delete_success_preserves_unresolved_snapshot(monkeypatch, tmp_path: 
         __enter__=lambda self: mock_client, __exit__=lambda *a: None
     )
     monkeypatch.setattr(sync, "create_client", lambda _token: mock_client_ctx)
+    monkeypatch.setattr(sync.folders, "verify_access_and_get_folders", lambda *_a: {})
+    monkeypatch.setattr(sync, "verify_access_and_get_folders", lambda *_a: {})
+    monkeypatch.setattr(sync, "get_all_existing_rules", lambda *_a: {"keep.example"})
     monkeypatch.setattr(
-        sync, "verify_access_and_get_folders", lambda *_a: {"Fresh": "f1"}
+        sync.profile, "process_single_folder", lambda *_a, **_k: False
     )
-    monkeypatch.setattr(sync, "get_all_existing_rules", lambda *_a: set())
-    monkeypatch.setattr(sync, "create_folder", lambda *_a: "new")
-    monkeypatch.setattr(sync, "push_rules", lambda *_a: True)
+
+    prepare_calls: list[str] = []
+    monkeypatch.setattr(
+        sync.profile,
+        "_prepare_folders_and_rules",
+        lambda *_a, **_k: prepare_calls.append("prepare") or None,
+    )
 
     ok = sync.profile._sync_profile_live(
         SyncProfileOptions(
@@ -454,7 +506,57 @@ def test_no_delete_success_preserves_unresolved_snapshot(monkeypatch, tmp_path: 
         ),
         [_legacy_folder("Fresh", ["fresh.example"])],
     )
-    assert ok is True
+    assert ok is False
+    assert prepare_calls == []
     remaining = load_snapshot("prof", path=tmp_path / "recovery-prof.json")
     assert remaining is not None
     assert planned_folder_names(remaining) == {"OldGap"}
+
+
+def test_pending_delete_ids_wait_before_recovery_complete(monkeypatch, tmp_path: Path):
+    """Old folder IDs still listed must wait; still-pending keeps the snapshot."""
+    monkeypatch.setattr(sync.recovery, "get_cache_dir", lambda: tmp_path)
+    waits: list[str] = []
+    monkeypatch.setattr(sync, "countdown_timer", lambda *_a, **_k: waits.append("wait"))
+
+    snapshot = build_snapshot(
+        "prof",
+        [_legacy_folder("Ads", ["ads.example"])],
+        [("Ads", "old-id")],
+    )
+    write_snapshot(snapshot)
+    ctx = SyncContext(profile_id="prof", client=MagicMock(), existing_rules=set())
+
+    recovered, attempted = recover_missing_folders(
+        ctx,
+        snapshot,
+        RecoveryCallbacks(
+            process_folder=lambda *_a, **_k: True,
+            list_folders=lambda *_a: {"Ads": "old-id"},
+            wait_for_propagation=lambda: waits.append("propagate"),
+        ),
+    )
+    assert waits == ["propagate"]
+    assert recovered == 0
+    assert attempted == 1
+    assert load_snapshot("prof") is not None
+
+
+def test_listing_failure_does_not_mass_recreate(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(sync.recovery, "get_cache_dir", lambda: tmp_path)
+    snapshot = build_snapshot(
+        "prof", [_legacy_folder("Ads", ["ads.example"])], [("Ads", "old")]
+    )
+    ctx = SyncContext(profile_id="prof", client=MagicMock(), existing_rules=set())
+    calls: list[str] = []
+
+    recovered, attempted = recover_missing_folders(
+        ctx,
+        snapshot,
+        RecoveryCallbacks(
+            process_folder=lambda *_a, **_k: calls.append("process") or True,
+            list_folders=lambda *_a: None,
+        ),
+    )
+    assert (recovered, attempted) == (0, -1)
+    assert calls == []

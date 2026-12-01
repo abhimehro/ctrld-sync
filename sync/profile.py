@@ -11,17 +11,31 @@ import config
 import sync
 from display import pluralize, print_plan_details
 from models import FolderData, SyncContext, SyncProfileOptions
-from sync import folders as folders_mod
 from sync.plan import ApplyFolderIntent, describe_apply_intents
 from sync.recovery import (
     RecoveryCallbacks,
     build_snapshot,
     clear_snapshot,
     load_snapshot,
+    profile_sync_lock,
     recover_missing_folders,
     write_snapshot,
 )
 from validation import sanitize_for_log
+
+
+def _propagation_wait() -> None:
+    _wait_for_deletions(True)
+
+
+def _recovery_callbacks() -> RecoveryCallbacks:
+    return RecoveryCallbacks(
+        process_folder=process_single_folder,
+        # Fail closed on list errors (None); avoid empty-dict ambiguity.
+        # Use sync.* so tests that patch the package alias also cover recovery.
+        list_folders=sync.verify_access_and_get_folders,
+        wait_for_propagation=_propagation_wait,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,14 +204,15 @@ def _maybe_recover_stale_snapshot(
         batch_executor=batch_executor,
     )
     recovered, attempted = recover_missing_folders(
-        ctx,
-        stale,
-        RecoveryCallbacks(
-            process_folder=process_single_folder,
-            list_folders=folders_mod.list_existing_folders,
-        ),
+        ctx, stale, _recovery_callbacks()
     )
-    if attempted and recovered != attempted:
+    if attempted < 0:
+        sync.log.error(
+            "Stale recovery aborted for profile %s: could not list folders",
+            sanitize_for_log(profile_id),
+        )
+        return False
+    if recovered != attempted:
         sync.log.error(
             "Stale recovery incomplete for profile %s (%d/%d); aborting before new sync",
             sanitize_for_log(profile_id),
@@ -208,6 +223,62 @@ def _maybe_recover_stale_snapshot(
 
     clear_snapshot(profile_id)
     return True
+
+
+def _seed_existing_rules(
+    client: httpx.Client,
+    profile_id: str,
+    existing_folders: dict[str, str],
+) -> set[str]:
+    """Load remote rules so recovery push applies normal duplicate protection."""
+    try:
+        return sync.get_all_existing_rules(client, profile_id, existing_folders)
+    except Exception as exc:
+        sync.log.error(
+            "Failed to seed existing rules for recovery on profile %s: %s",
+            sanitize_for_log(profile_id),
+            sanitize_for_log(exc),
+        )
+        return set()
+
+
+def _recover_pending_for_profile(
+    options: SyncProfileOptions,
+    *,
+    client: httpx.Client,
+    batch_executor: concurrent.futures.Executor,
+) -> bool:
+    """Recover an unresolved snapshot using a seeded remote rule set."""
+    existing_folders = sync.verify_access_and_get_folders(client, options.profile_id)
+    if existing_folders is None:
+        if load_snapshot(options.profile_id) is not None:
+            sync.log.error(
+                "Cannot recover profile %s: folder listing failed while a snapshot exists",
+                sanitize_for_log(options.profile_id),
+            )
+            return False
+        return True
+
+    existing_rules = _seed_existing_rules(
+        client, options.profile_id, existing_folders
+    )
+    return _maybe_recover_stale_snapshot(
+        client, options.profile_id, existing_rules, batch_executor
+    )
+
+
+def _run_pending_recovery_before_plan(options: SyncProfileOptions) -> bool:
+    """Restore deleted folders even when fresh blocklist downloads later fail."""
+    with (
+        concurrent.futures.ThreadPoolExecutor(
+            max_workers=config.DELETE_WORKERS
+        ) as shared_executor,
+        sync.create_client(options.token) as client,
+        profile_sync_lock(options.profile_id),
+    ):
+        return _recover_pending_for_profile(
+            options, client=client, batch_executor=shared_executor
+        )
 
 
 def _log_sync_complete(success_count: int, total: int) -> None:
@@ -222,10 +293,14 @@ def _log_sync_complete(success_count: int, total: int) -> None:
 def _run_apply_phase(
     ctx: SyncContext, folder_data_list: list[FolderData]
 ) -> tuple[int, bool]:
-    """Run create/push and return ``(success_count, all_ok)``."""
+    """Run create/push and return ``(success_count, all_ok)``.
+
+    Catches ordinary ``Exception`` so unexpected apply failures still reach
+    snapshot recovery when deletions already completed.
+    """
     try:
         success_count = _process_folders(ctx, folder_data_list)
-    except (OSError, RuntimeError, TypeError, ValueError, KeyError) as exc:
+    except Exception as exc:
         sync.log.error(
             "Apply phase failed for profile %s: %s",
             sanitize_for_log(ctx.profile_id),
@@ -248,26 +323,23 @@ def _recover_after_failed_apply(
         sanitize_for_log(ctx.profile_id),
     )
     recovered, attempted = recover_missing_folders(
-        ctx,
-        snapshot,
-        RecoveryCallbacks(
-            process_folder=process_single_folder,
-            list_folders=folders_mod.list_existing_folders,
-        ),
+        ctx, snapshot, _recovery_callbacks()
     )
-    if attempted and recovered != attempted:
+    if attempted < 0:
         return False
-
-    clear_snapshot(ctx.profile_id)
-    if recovered:
-        sync.log.warning(
-            "Recovered incomplete sync for profile %s via snapshot (%d folder(s) restored)",
-            sanitize_for_log(ctx.profile_id),
-            recovered,
-        )
-    if recovered == attempted and success_count + recovered >= total:
+    if recovered != attempted:
+        return False
+    if success_count + recovered >= total:
+        clear_snapshot(ctx.profile_id)
+        if recovered:
+            sync.log.warning(
+                "Recovered incomplete sync for profile %s via snapshot (%d folder(s) restored)",
+                sanitize_for_log(ctx.profile_id),
+                recovered,
+            )
         _log_sync_complete(total, total)
         return True
+    # Keep snapshot whenever apply recovery does not fully succeed.
     return False
 
 
@@ -280,8 +352,7 @@ def _apply_folders_with_recovery(
     """Create/push folders; on failure after deletes, restore from snapshot.
 
     Successful applies clear a snapshot only when this run owned it (wrote it
-    because deletes were planned). That preserves unresolved recovery data when
-    ``--no-delete`` skips stale recovery.
+    because deletes were planned). Unresolved foreign snapshots are preserved.
     """
     total = len(folder_data_list)
     success_count, all_ok = _run_apply_phase(ctx, folder_data_list)
@@ -310,11 +381,12 @@ def _sync_profile_live(
             max_workers=config.DELETE_WORKERS
         ) as shared_executor,
         sync.create_client(options.token) as client,
+        profile_sync_lock(options.profile_id),
     ):
-        # Recover leftovers from a previously interrupted delete/recreate cycle
-        # before starting a new destructive sequence.
-        if not options.no_delete and not _maybe_recover_stale_snapshot(
-            client, options.profile_id, set(), shared_executor
+        # Recover in every live mode (including --no-delete) and abort before
+        # preparation whenever unresolved recovery state remains.
+        if not _recover_pending_for_profile(
+            options, client=client, batch_executor=shared_executor
         ):
             return False
 
@@ -420,6 +492,12 @@ def sync_profile(options: SyncProfileOptions) -> bool:
     sync.validate_hostname.cache_clear()
 
     try:
+        # Medium disposition (accepted): recover pending snapshots before
+        # requiring fresh blocklist downloads so a source outage cannot strand
+        # folders deleted by an interrupted prior run. Dry-run stays read-only.
+        if not options.dry_run and not _run_pending_recovery_before_plan(options):
+            return False
+
         folder_data_list = sync._fetch_all_folder_data(options.folder_urls)
         if folder_data_list is None:
             return False

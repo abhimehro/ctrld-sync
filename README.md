@@ -32,6 +32,20 @@ See [CHANGELOG.md](CHANGELOG.md) for a full list of changes between versions.
    missing folders from the recovery snapshot so the remote profile is not left
    in an unrecoverable incomplete state.
 
+### Recovery storage
+
+Snapshots live under the process cache directory (`get_cache_dir()`), typically
+`~/.cache/ctrld-sync` on Linux or `$XDG_CACHE_HOME/ctrld-sync` when set.
+
+Cross-run recovery only works if that directory survives interruption:
+
+- **Docker Compose:** mounts `./cache` at `/app/.cache` and sets
+  `XDG_CACHE_HOME=/app/.cache` so `appuser` writes recovery files on the volume.
+- **GitHub Actions `sync.yml`:** sets `XDG_CACHE_HOME` to the workspace `.cache`
+  path and restores/saves `.cache/ctrld-sync` between scheduled runs.
+- **Local/systemd:** keep the same `XDG_CACHE_HOME` (or home cache) across
+  invocations; clearing the cache discards pending recovery journals.
+
 ## Quick start
 
 ### Obtain Control D API token

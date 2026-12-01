@@ -12,8 +12,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import platform
 import tempfile
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +29,7 @@ from validation import sanitize_for_log
 log = logging.getLogger("sync")
 
 SNAPSHOT_VERSION = 1
+_DELETION_PROPAGATION_SECONDS = 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +59,61 @@ class RecoveryCallbacks:
     """Injected callables so recovery never imports profile/folders."""
 
     process_folder: Callable[..., bool]
-    list_folders: Callable[..., dict[str, str]] | None = None
+    # Return None when listing fails so recovery can fail closed.
+    list_folders: Callable[..., dict[str, str] | None] | None = None
+    wait_for_propagation: Callable[[], None] | None = None
+
+
+@contextmanager
+def profile_sync_lock(
+    profile_id: str, *, cache_dir: Path | None = None
+) -> Iterator[None]:
+    """Cross-process exclusive lock for one profile's recovery/delete/apply.
+
+    SECURITY: Serializes snapshot write → delete → apply → clear so a second
+    process cannot clear another run's recovery journal mid-flight.
+    """
+    target = snapshot_path(profile_id, cache_dir=cache_dir)
+    lock_path = target.with_name(f"{target.name}.lock")
+    lock_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        _acquire_exclusive_lock(fd)
+        try:
+            yield
+        finally:
+            _release_exclusive_lock(fd)
+    finally:
+        os.close(fd)
+
+
+def _acquire_exclusive_lock(fd: int) -> None:
+    if platform.system() == "Windows":
+        import msvcrt
+
+        while True:
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                return
+            except OSError:
+                time.sleep(0.1)
+    import fcntl
+
+    fcntl.flock(fd, fcntl.LOCK_EX)
+
+
+def _release_exclusive_lock(fd: int) -> None:
+    if platform.system() == "Windows":
+        import msvcrt
+
+        try:
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+        return
+    import fcntl
+
+    fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 def snapshot_path(profile_id: str, *, cache_dir: Path | None = None) -> Path:
@@ -100,20 +158,20 @@ def _atomic_write_json(target: Path, payload: dict[str, Any]) -> None:
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     temp_path: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            delete=False,
+        # mkstemp yields the path before any write so finally can always clean up.
+        fd, raw_name = tempfile.mkstemp(
             prefix=f".{target.name}.",
             suffix=".tmp",
             dir=str(target.parent),
-            encoding="utf-8",
-        ) as handle:
-            # Capture path before write/sync so finally can clean up on failure.
-            temp_path = Path(handle.name)
+        )
+        temp_path = Path(raw_name)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, separators=(",", ":"))
             handle.flush()
             os.fsync(handle.fileno())
-            os.fchmod(handle.fileno(), 0o600)
+        # SECURITY: owner-only mode on Unix; Windows ACLs differ (see cache.py).
+        if platform.system() != "Windows":
+            os.chmod(temp_path, 0o600)
         temp_path.replace(target)
         temp_path = None
     finally:
@@ -214,6 +272,18 @@ def _missing_planned_folders(
     ]
 
 
+def _pending_deleted_names(
+    snapshot: RecoverySnapshot, existing_folders: dict[str, str]
+) -> list[str]:
+    """Names whose recorded pre-delete IDs are still present remotely."""
+    pending: list[str] = []
+    for record in snapshot.deleted_folders:
+        current_id = existing_folders.get(record.name)
+        if current_id is not None and current_id == record.folder_id:
+            pending.append(record.name)
+    return pending
+
+
 def _restore_one_folder(
     process_folder: Callable[..., bool],
     ctx: SyncContext,
@@ -241,6 +311,60 @@ def _restore_one_folder(
     return True
 
 
+def _list_folders_or_fail(
+    ctx: SyncContext, callbacks: RecoveryCallbacks
+) -> dict[str, str] | None:
+    if callbacks.list_folders is None:
+        raise TypeError(
+            "callbacks.list_folders is required when existing_folders is omitted"
+        )
+    listed = callbacks.list_folders(ctx.client, ctx.profile_id)
+    if listed is None:
+        log.error(
+            "Cannot recover profile %s: failed to list existing folders",
+            sanitize_for_log(ctx.profile_id),
+        )
+    return listed
+
+
+def _wait_out_pending_deletes(
+    ctx: SyncContext,
+    snapshot: RecoverySnapshot,
+    callbacks: RecoveryCallbacks,
+    existing_folders: dict[str, str],
+) -> dict[str, str] | None:
+    """Wait for recorded deletes to leave the API, then re-list folders."""
+    pending = _pending_deleted_names(snapshot, existing_folders)
+    if not pending:
+        return existing_folders
+
+    log.warning(
+        "Recovery waiting for %d pending deletion(s) to propagate for profile %s: %s",
+        len(pending),
+        sanitize_for_log(ctx.profile_id),
+        sanitize_for_log(", ".join(pending)),
+    )
+    if callbacks.wait_for_propagation is not None:
+        callbacks.wait_for_propagation()
+    else:
+        time.sleep(_DELETION_PROPAGATION_SECONDS)
+
+    refreshed = _list_folders_or_fail(ctx, callbacks)
+    if refreshed is None:
+        return None
+
+    still_pending = _pending_deleted_names(snapshot, refreshed)
+    if still_pending:
+        log.error(
+            "Deletes still pending after wait for profile %s: %s",
+            sanitize_for_log(ctx.profile_id),
+            sanitize_for_log(", ".join(still_pending)),
+        )
+        # Signal incomplete recovery: keep snapshot (recovered < attempted).
+        return refreshed
+    return refreshed
+
+
 def recover_missing_folders(
     ctx: SyncContext,
     snapshot: RecoverySnapshot,
@@ -252,14 +376,25 @@ def recover_missing_folders(
     Callers inject ``callbacks`` so this module never imports ``sync.profile`` /
     ``sync.folders`` — avoiding a cycle.
 
-    Returns ``(recovered_count, attempted_count)``.
+    Returns ``(recovered_count, attempted_count)``. ``attempted_count == -1``
+    means folder listing failed; callers must keep the snapshot and abort.
+    When recorded deletes are still visible by ID after a propagation wait,
+    returns ``(0, pending_count)`` so callers treat recovery as incomplete.
     """
     if existing_folders is None:
-        if callbacks.list_folders is None:
-            raise TypeError(
-                "callbacks.list_folders is required when existing_folders is omitted"
-            )
-        existing_folders = callbacks.list_folders(ctx.client, ctx.profile_id)
+        existing_folders = _list_folders_or_fail(ctx, callbacks)
+        if existing_folders is None:
+            return 0, -1
+
+    existing_folders = _wait_out_pending_deletes(
+        ctx, snapshot, callbacks, existing_folders
+    )
+    if existing_folders is None:
+        return 0, -1
+
+    still_pending = _pending_deleted_names(snapshot, existing_folders)
+    if still_pending:
+        return 0, len(still_pending)
 
     missing = _missing_planned_folders(snapshot, existing_folders)
     if not missing:
@@ -344,6 +479,7 @@ __all__ = [
     "clear_snapshot",
     "load_snapshot",
     "planned_folder_names",
+    "profile_sync_lock",
     "recover_missing_folders",
     "snapshot_path",
     "write_snapshot",
