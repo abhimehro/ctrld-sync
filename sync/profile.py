@@ -173,7 +173,7 @@ def _maybe_recover_stale_snapshot(
     sync.log.warning(
         "Found recovery snapshot from interrupted sync for profile %s (created %s)",
         sanitize_for_log(profile_id),
-        sanitize_for_log(stale.get("created_at", "unknown")),
+        sanitize_for_log(stale.created_at),
     )
     ctx = SyncContext(
         profile_id=profile_id,
@@ -182,11 +182,62 @@ def _maybe_recover_stale_snapshot(
         batch_executor=batch_executor,
     )
     recovered, attempted = recover_missing_folders(ctx, stale)
-    if attempted and recovered == attempted:
+    if not attempted or recovered == attempted:
         clear_snapshot(profile_id)
-    elif attempted == 0:
-        # Snapshot exists but nothing is missing — safe to clear.
-        clear_snapshot(profile_id)
+
+
+def _log_sync_complete(success_count: int, total: int) -> None:
+    sync.log.info(
+        "Sync complete: %d/%d %s processed successfully",
+        success_count,
+        total,
+        pluralize(total, "folder"),
+    )
+
+
+def _run_apply_phase(
+    ctx: SyncContext, folder_data_list: list[FolderData]
+) -> tuple[int, bool]:
+    """Run create/push and return ``(success_count, all_ok)``."""
+    try:
+        success_count = _process_folders(ctx, folder_data_list)
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError) as exc:
+        sync.log.error(
+            "Apply phase failed for profile %s: %s",
+            sanitize_for_log(ctx.profile_id),
+            sanitize_for_log(exc),
+        )
+        return 0, False
+    return success_count, success_count == len(folder_data_list)
+
+
+def _recover_after_failed_apply(
+    ctx: SyncContext, success_count: int, total: int
+) -> bool:
+    """Restore missing folders from snapshot after a partial apply."""
+    snapshot = load_snapshot(ctx.profile_id)
+    if snapshot is None:
+        return False
+
+    sync.log.warning(
+        "Apply incomplete after deletions; attempting snapshot recovery for profile %s",
+        sanitize_for_log(ctx.profile_id),
+    )
+    recovered, attempted = recover_missing_folders(ctx, snapshot)
+    if attempted and recovered != attempted:
+        return False
+
+    clear_snapshot(ctx.profile_id)
+    if recovered:
+        sync.log.warning(
+            "Recovered incomplete sync for profile %s via snapshot (%d folder(s) restored)",
+            sanitize_for_log(ctx.profile_id),
+            recovered,
+        )
+    if recovered == attempted and success_count + recovered >= total:
+        _log_sync_complete(total, total)
+        return True
+    return False
 
 
 def _apply_folders_with_recovery(
@@ -196,54 +247,19 @@ def _apply_folders_with_recovery(
     deletions_pending_recovery: bool,
 ) -> bool:
     """Create/push folders; on failure after deletes, restore from snapshot."""
-    try:
-        success_count = _process_folders(ctx, folder_data_list)
-        all_ok = success_count == len(folder_data_list)
-    except Exception as exc:
-        sync.log.error(
-            "Apply phase failed for profile %s: %s",
-            sanitize_for_log(ctx.profile_id),
-            sanitize_for_log(exc),
-        )
-        all_ok = False
-        success_count = 0
-
+    total = len(folder_data_list)
+    success_count, all_ok = _run_apply_phase(ctx, folder_data_list)
     if all_ok:
         clear_snapshot(ctx.profile_id)
-        sync.log.info(
-            f"Sync complete: {success_count}/{len(folder_data_list)} {pluralize(len(folder_data_list), 'folder')} processed successfully"
-        )
+        _log_sync_complete(success_count, total)
         return True
 
-    if deletions_pending_recovery:
-        snapshot = load_snapshot(ctx.profile_id)
-        if snapshot is not None:
-            sync.log.warning(
-                "Apply incomplete after deletions; attempting snapshot recovery for profile %s",
-                sanitize_for_log(ctx.profile_id),
-            )
-            recovered, attempted = recover_missing_folders(ctx, snapshot)
-            if attempted == 0 or recovered == attempted:
-                clear_snapshot(ctx.profile_id)
-                if recovered:
-                    sync.log.warning(
-                        "Recovered incomplete sync for profile %s via snapshot "
-                        "(%d folder(s) restored)",
-                        sanitize_for_log(ctx.profile_id),
-                        recovered,
-                    )
-                # Re-count only when recovery restored every missing folder.
-                if recovered == attempted and success_count + recovered >= len(
-                    folder_data_list
-                ):
-                    sync.log.info(
-                        f"Sync complete: {len(folder_data_list)}/{len(folder_data_list)} {pluralize(len(folder_data_list), 'folder')} processed successfully"
-                    )
-                    return True
+    if deletions_pending_recovery and _recover_after_failed_apply(
+        ctx, success_count, total
+    ):
+        return True
 
-    sync.log.info(
-        f"Sync complete: {success_count}/{len(folder_data_list)} {pluralize(len(folder_data_list), 'folder')} processed successfully"
-    )
+    _log_sync_complete(success_count, total)
     return False
 
 
@@ -290,11 +306,12 @@ def _sync_profile_live(
         )
 
 
-def _process_single_folder(
+def process_single_folder(
     ctx: SyncContext,
     folder_data: FolderData,
     intent: ApplyFolderIntent | None = None,
 ) -> bool:
+    """Create one folder and push its rule batches from shared apply intents."""
     if intent is None:
         intent = describe_apply_intents([folder_data])[0]
 
@@ -316,6 +333,10 @@ def _process_single_folder(
     return folder_success
 
 
+# Keep the historical private alias for existing tests and package exports.
+_process_single_folder = process_single_folder
+
+
 def _process_folders(
     ctx: SyncContext,
     folder_data_list: list[FolderData],
@@ -328,7 +349,7 @@ def _process_folders(
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
         future_to_folder = {
             executor.submit(
-                sync._process_single_folder, ctx, folder_data, intent
+                process_single_folder, ctx, folder_data, intent
             ): folder_data
             for folder_data, intent in zip(folder_data_list, intents, strict=True)
         }
@@ -339,7 +360,7 @@ def _process_folders(
             try:
                 if future.result():
                     success_count += 1
-            except Exception as e:
+            except (OSError, RuntimeError, TypeError, ValueError, KeyError) as e:
                 sync.log.error(
                     f"Failed to process folder '{sanitize_for_log(folder_name)}': {sanitize_for_log(e)}"
                 )

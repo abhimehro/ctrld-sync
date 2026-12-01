@@ -13,11 +13,12 @@ import json
 import logging
 import os
 import tempfile
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any
 
-import sync
 from cache import get_cache_dir
 from models import FolderData, SyncContext
 from validation import sanitize_for_log
@@ -27,21 +28,23 @@ log = logging.getLogger("sync")
 SNAPSHOT_VERSION = 1
 
 
-class DeletedFolderRecord(TypedDict):
+@dataclass(frozen=True, slots=True)
+class DeletedFolderRecord:
     """Metadata for a folder removed (or about to be removed) during sync."""
 
     name: str
     folder_id: str
 
 
-class RecoverySnapshot(TypedDict):
+@dataclass(frozen=True, slots=True)
+class RecoverySnapshot:
     """Disk-persisted recovery state for one profile sync."""
 
     version: int
     profile_id: str
     created_at: str
-    deleted_folders: list[DeletedFolderRecord]
-    planned_folders: list[FolderData]
+    deleted_folders: tuple[DeletedFolderRecord, ...]
+    planned_folders: tuple[FolderData, ...]
 
 
 def snapshot_path(profile_id: str, *, cache_dir: Path | None = None) -> Path:
@@ -65,19 +68,26 @@ def build_snapshot(
         version=SNAPSHOT_VERSION,
         profile_id=profile_id,
         created_at=datetime.now(UTC).isoformat(),
-        deleted_folders=[
+        deleted_folders=tuple(
             DeletedFolderRecord(name=name, folder_id=folder_id)
             for name, folder_id in deleted_folders
-        ],
-        planned_folders=list(planned_folders),
+        ),
+        planned_folders=tuple(planned_folders),
     )
 
 
-def write_snapshot(snapshot: RecoverySnapshot, *, path: Path | None = None) -> Path:
-    """Atomically persist a recovery snapshot with owner-only permissions."""
-    target = path if path is not None else snapshot_path(snapshot["profile_id"])
-    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+def _cleanup_temp(temp_path: Path | None) -> None:
+    if temp_path is None:
+        return
+    try:
+        temp_path.unlink(missing_ok=True)
+    except OSError:
+        pass
 
+
+def _atomic_write_json(target: Path, payload: dict[str, Any]) -> None:
+    """Write JSON atomically with owner-only permissions."""
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     temp_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -88,37 +98,31 @@ def write_snapshot(snapshot: RecoverySnapshot, *, path: Path | None = None) -> P
             dir=str(target.parent),
             encoding="utf-8",
         ) as handle:
-            temp_path = Path(handle.name)
-            os.fchmod(handle.fileno(), 0o600)
-            json.dump(snapshot, handle, separators=(",", ":"))
+            json.dump(payload, handle, separators=(",", ":"))
             handle.flush()
             os.fsync(handle.fileno())
+            os.fchmod(handle.fileno(), 0o600)
+            temp_path = Path(handle.name)
         temp_path.replace(target)
         temp_path = None
     finally:
-        if temp_path is not None:
-            try:
-                temp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
+        _cleanup_temp(temp_path)
 
+
+def write_snapshot(snapshot: RecoverySnapshot, *, path: Path | None = None) -> Path:
+    """Atomically persist a recovery snapshot with owner-only permissions."""
+    target = path if path is not None else snapshot_path(snapshot.profile_id)
+    _atomic_write_json(target, asdict(snapshot))
     log.info(
         "Wrote recovery snapshot for profile %s (%d planned folder(s), %d delete(s))",
-        sanitize_for_log(snapshot["profile_id"]),
-        len(snapshot["planned_folders"]),
-        len(snapshot["deleted_folders"]),
+        sanitize_for_log(snapshot.profile_id),
+        len(snapshot.planned_folders),
+        len(snapshot.deleted_folders),
     )
     return target
 
 
-def load_snapshot(
-    profile_id: str, *, path: Path | None = None
-) -> RecoverySnapshot | None:
-    """Load a recovery snapshot if present and structurally valid."""
-    target = path if path is not None else snapshot_path(profile_id)
-    if not target.exists():
-        return None
-
+def _read_json_object(target: Path) -> dict[str, Any] | None:
     try:
         with open(target, encoding="utf-8") as handle:
             raw: Any = json.load(handle)
@@ -129,22 +133,28 @@ def load_snapshot(
             sanitize_for_log(exc),
         )
         return None
+    if not isinstance(raw, dict):
+        return None
+    return raw
 
-    if not _is_valid_snapshot(raw, expected_profile=profile_id):
+
+def load_snapshot(
+    profile_id: str, *, path: Path | None = None
+) -> RecoverySnapshot | None:
+    """Load a recovery snapshot if present and structurally valid."""
+    target = path if path is not None else snapshot_path(profile_id)
+    if not target.exists():
+        return None
+
+    raw = _read_json_object(target)
+    if raw is None or not _has_valid_snapshot_shape(raw, expected_profile=profile_id):
         log.warning(
             "Ignoring malformed recovery snapshot for profile %s",
             sanitize_for_log(profile_id),
         )
         return None
 
-    # _is_valid_snapshot narrows structure; cast keeps the TypedDict return exact.
-    return RecoverySnapshot(
-        version=int(raw["version"]),
-        profile_id=str(raw["profile_id"]),
-        created_at=str(raw["created_at"]),
-        deleted_folders=list(raw["deleted_folders"]),
-        planned_folders=list(raw["planned_folders"]),
-    )
+    return _snapshot_from_raw(raw)
 
 
 def clear_snapshot(profile_id: str, *, path: Path | None = None) -> None:
@@ -168,13 +178,56 @@ def clear_snapshot(profile_id: str, *, path: Path | None = None) -> None:
 def planned_folder_names(snapshot: RecoverySnapshot) -> set[str]:
     """Return the set of planned folder display names in a snapshot."""
     names: set[str] = set()
-    for folder in snapshot["planned_folders"]:
+    for folder in snapshot.planned_folders:
         group = folder.get("group")
-        if isinstance(group, dict):
-            name = group.get("group")
-            if isinstance(name, str) and name.strip():
-                names.add(name.strip())
+        if not isinstance(group, dict):
+            continue
+        name = group.get("group")
+        if isinstance(name, str) and name.strip():
+            names.add(name.strip())
     return names
+
+
+def _folder_name(folder_data: FolderData) -> str:
+    return str(folder_data["group"]["group"]).strip()
+
+
+def _missing_planned_folders(
+    snapshot: RecoverySnapshot, existing_folders: dict[str, str]
+) -> list[FolderData]:
+    return [
+        folder
+        for folder in snapshot.planned_folders
+        if _folder_name(folder) not in existing_folders
+    ]
+
+
+def _restore_one_folder(
+    process_folder: Callable[..., bool],
+    ctx: SyncContext,
+    folder_data: FolderData,
+    existing_folders: dict[str, str],
+) -> bool:
+    name = _folder_name(folder_data)
+    log.warning(
+        "Recovering missing folder %s for profile %s from snapshot",
+        sanitize_for_log(name),
+        sanitize_for_log(ctx.profile_id),
+    )
+    try:
+        ok = bool(process_folder(ctx, folder_data))
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError) as exc:
+        log.error(
+            "Recovery raised for folder %s: %s",
+            sanitize_for_log(name),
+            sanitize_for_log(exc),
+        )
+        return False
+    if not ok:
+        log.error("Recovery failed for folder %s", sanitize_for_log(name))
+        return False
+    existing_folders[name] = existing_folders.get(name, "")
+    return True
 
 
 def recover_missing_folders(
@@ -187,46 +240,29 @@ def recover_missing_folders(
 
     Returns ``(recovered_count, attempted_count)``.
     """
-    if existing_folders is None:
-        existing_folders = sync.list_existing_folders(ctx.client, ctx.profile_id)
+    # Lazy imports avoid a sync package import cycle at module load time.
+    from sync.folders import list_existing_folders
+    from sync.profile import process_single_folder
 
-    missing = [
-        folder
-        for folder in snapshot["planned_folders"]
-        if _folder_name(folder) not in existing_folders
-    ]
+    if existing_folders is None:
+        existing_folders = list_existing_folders(ctx.client, ctx.profile_id)
+
+    missing = _missing_planned_folders(snapshot, existing_folders)
     if not missing:
         log.info(
             "Recovery check: all %d planned folder(s) already present for profile %s",
-            len(snapshot["planned_folders"]),
+            len(snapshot.planned_folders),
             sanitize_for_log(ctx.profile_id),
         )
         return 0, 0
 
-    recovered = 0
-    for folder_data in missing:
-        name = _folder_name(folder_data)
-        log.warning(
-            "Recovering missing folder %s for profile %s from snapshot",
-            sanitize_for_log(name),
-            sanitize_for_log(ctx.profile_id),
+    recovered = sum(
+        1
+        for folder_data in missing
+        if _restore_one_folder(
+            process_single_folder, ctx, folder_data, existing_folders
         )
-        try:
-            if sync._process_single_folder(ctx, folder_data):
-                recovered += 1
-                existing_folders[name] = existing_folders.get(name, "")
-            else:
-                log.error(
-                    "Recovery failed for folder %s",
-                    sanitize_for_log(name),
-                )
-        except Exception as exc:
-            log.error(
-                "Recovery raised for folder %s: %s",
-                sanitize_for_log(name),
-                sanitize_for_log(exc),
-            )
-
+    )
     log.warning(
         "Recovery finished for profile %s: restored %d/%d missing folder(s)",
         sanitize_for_log(ctx.profile_id),
@@ -236,37 +272,54 @@ def recover_missing_folders(
     return recovered, len(missing)
 
 
-def _folder_name(folder_data: FolderData) -> str:
-    return str(folder_data["group"]["group"]).strip()
+def _is_deleted_record(item: Any) -> bool:
+    return (
+        isinstance(item, dict)
+        and isinstance(item.get("name"), str)
+        and isinstance(item.get("folder_id"), str)
+    )
 
 
-def _is_valid_snapshot(raw: Any, *, expected_profile: str) -> bool:
-    if not isinstance(raw, dict):
+def _is_planned_folder(folder: Any) -> bool:
+    if not isinstance(folder, dict):
         return False
-    if raw.get("version") != SNAPSHOT_VERSION:
-        return False
-    if raw.get("profile_id") != expected_profile:
-        return False
-    if not isinstance(raw.get("created_at"), str):
+    group = folder.get("group")
+    return isinstance(group, dict) and isinstance(group.get("group"), str)
+
+
+def _has_valid_header(raw: dict[str, Any], *, expected_profile: str) -> bool:
+    return (
+        raw.get("version") == SNAPSHOT_VERSION
+        and raw.get("profile_id") == expected_profile
+        and isinstance(raw.get("created_at"), str)
+    )
+
+
+def _has_valid_snapshot_shape(raw: dict[str, Any], *, expected_profile: str) -> bool:
+    if not _has_valid_header(raw, expected_profile=expected_profile):
         return False
     deleted = raw.get("deleted_folders")
     planned = raw.get("planned_folders")
     if not isinstance(deleted, list) or not isinstance(planned, list):
         return False
-    for item in deleted:
-        if not isinstance(item, dict):
-            return False
-        if not isinstance(item.get("name"), str) or not isinstance(
-            item.get("folder_id"), str
-        ):
-            return False
-    for folder in planned:
-        if not isinstance(folder, dict):
-            return False
-        group = folder.get("group")
-        if not isinstance(group, dict) or not isinstance(group.get("group"), str):
-            return False
-    return True
+    return all(_is_deleted_record(item) for item in deleted) and all(
+        _is_planned_folder(folder) for folder in planned
+    )
+
+
+def _snapshot_from_raw(raw: dict[str, Any]) -> RecoverySnapshot:
+    deleted = tuple(
+        DeletedFolderRecord(name=item["name"], folder_id=item["folder_id"])
+        for item in raw["deleted_folders"]
+    )
+    planned = tuple(raw["planned_folders"])
+    return RecoverySnapshot(
+        version=int(raw["version"]),
+        profile_id=str(raw["profile_id"]),
+        created_at=str(raw["created_at"]),
+        deleted_folders=deleted,
+        planned_folders=planned,
+    )
 
 
 __all__ = [

@@ -55,9 +55,11 @@ def test_snapshot_roundtrip_is_atomic_and_owner_only(tmp_path: Path):
 
     loaded = load_snapshot("prof-1", path=path)
     assert loaded is not None
-    assert loaded["profile_id"] == "prof-1"
-    assert loaded["deleted_folders"] == [{"name": "Ads", "folder_id": "old-id"}]
-    assert loaded["planned_folders"][0]["group"]["group"] == "Ads"
+    assert loaded.profile_id == "prof-1"
+    assert loaded.deleted_folders == (
+        sync.recovery.DeletedFolderRecord(name="Ads", folder_id="old-id"),
+    )
+    assert loaded.planned_folders[0]["group"]["group"] == "Ads"
 
     clear_snapshot("prof-1", path=path)
     assert not path.exists()
@@ -146,14 +148,16 @@ def test_recover_missing_folders_recreates_only_absent(monkeypatch):
     processed: list[str] = []
 
     monkeypatch.setattr(
-        sync, "list_existing_folders", lambda *_args: {"Keep": "still-here"}
+        sync.folders,
+        "list_existing_folders",
+        lambda *_args: {"Keep": "still-here"},
     )
 
     def process(ctx, folder_data, intent=None):
         processed.append(folder_data["group"]["group"])
         return True
 
-    monkeypatch.setattr(sync, "_process_single_folder", process)
+    monkeypatch.setattr(sync.profile, "process_single_folder", process)
 
     ctx = SyncContext(profile_id="p", client=MagicMock(), existing_rules=set())
     recovered, attempted = recover_missing_folders(ctx, snapshot)
@@ -175,14 +179,14 @@ def test_interrupt_between_delete_and_recreate_recovers(monkeypatch, tmp_path: P
     write_snapshot(snap)
 
     # Interrupt window: folders deleted, recreate never ran.
-    monkeypatch.setattr(sync, "list_existing_folders", lambda *_args: {})
+    monkeypatch.setattr(sync.folders, "list_existing_folders", lambda *_args: {})
     restored: list[str] = []
 
     def process(ctx, folder_data, intent=None):
         restored.append(folder_data["group"]["group"].strip())
         return True
 
-    monkeypatch.setattr(sync, "_process_single_folder", process)
+    monkeypatch.setattr(sync.profile, "process_single_folder", process)
 
     ctx = SyncContext(profile_id="profile-x", client=MagicMock(), existing_rules=set())
     recovered, attempted = recover_missing_folders(
@@ -201,7 +205,7 @@ def test_apply_failure_after_delete_triggers_recovery(monkeypatch, tmp_path: Pat
 
     ctx = SyncContext(profile_id="prof", client=MagicMock(), existing_rules=set())
     monkeypatch.setattr(sync.profile, "_process_folders", lambda *_args: 0)
-    monkeypatch.setattr(sync, "list_existing_folders", lambda *_args: {})
+    monkeypatch.setattr(sync.folders, "list_existing_folders", lambda *_args: {})
 
     restored: list[str] = []
 
@@ -209,7 +213,7 @@ def test_apply_failure_after_delete_triggers_recovery(monkeypatch, tmp_path: Pat
         restored.append(folder_data["group"]["group"])
         return True
 
-    monkeypatch.setattr(sync, "_process_single_folder", process)
+    monkeypatch.setattr(sync.profile, "process_single_folder", process)
 
     ok = sync.profile._apply_folders_with_recovery(
         ctx, planned, deletions_pending_recovery=True
@@ -284,7 +288,7 @@ def test_sync_profile_live_recovers_stale_snapshot_before_new_deletes(
         __enter__=lambda self: mock_client, __exit__=lambda *a: None
     )
     monkeypatch.setattr(sync, "create_client", lambda _token: mock_client_ctx)
-    monkeypatch.setattr(sync, "list_existing_folders", lambda *_a: {})
+    monkeypatch.setattr(sync.folders, "list_existing_folders", lambda *_a: {})
     monkeypatch.setattr(
         sync, "verify_access_and_get_folders", lambda *_a: {"Fresh": "f1"}
     )
@@ -295,15 +299,16 @@ def test_sync_profile_live_recovers_stale_snapshot_before_new_deletes(
     monkeypatch.setattr(sync, "push_rules", lambda *_a: True)
 
     recovered: list[str] = []
-    real_process = sync.profile._process_single_folder
+    real_process = sync.profile.process_single_folder
 
     def tracking_process(ctx, folder_data, intent=None):
         name = folder_data["group"]["group"].strip()
         recovered.append(name)
         return real_process(ctx, folder_data, intent)
 
+    monkeypatch.setattr(sync.profile, "process_single_folder", tracking_process)
     monkeypatch.setattr(sync, "_process_single_folder", tracking_process)
-    monkeypatch.setattr(sync.profile, "_process_single_folder", tracking_process)
+    monkeypatch.setattr(sync, "process_single_folder", tracking_process)
 
     # Avoid re-writing/reading through unexpected cache paths during prepare.
     monkeypatch.setattr(
