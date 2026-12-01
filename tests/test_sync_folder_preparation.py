@@ -296,7 +296,7 @@ def test_prepare_access_failure_submits_nothing(monkeypatch):
         _preparation(executor, False), [_folder_data("Folder")]
     )
 
-    assert result == (None, set())
+    assert result is None
     assert executor.submissions == []
 
 
@@ -323,7 +323,11 @@ def test_prepare_no_delete_scans_all_folders_without_wait_or_deletes(monkeypatch
         _preparation(executor, True), [_folder_data("Replace")]
     )
 
-    assert result == (existing, {"rule"})
+    assert result is not None
+    assert result.existing_folders == existing
+    assert result.existing_rules == {"rule"}
+    assert result.deleted_folders == []
+    assert result.deletion_occurred is False
     assert scanned == [existing]
     assert waits == []
 
@@ -332,6 +336,7 @@ def test_prepare_removes_replacements_from_scan_before_failed_deletion(monkeypat
     executor = _ImmediateExecutor()
     existing = {"Replace": "replace-id", "Keep": "keep-id"}
     scanned: list[dict[str, str]] = []
+    snapshots: list[object] = []
     monkeypatch.setattr(sync, "verify_access_and_get_folders", lambda *args: existing)
 
     def side_effect(client, profile, folders):
@@ -345,13 +350,20 @@ def test_prepare_removes_replacements_from_scan_before_failed_deletion(monkeypat
     )
     monkeypatch.setattr(sync, "delete_folder", lambda *args: False)
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: None)
+    monkeypatch.setattr(
+        sync.profile, "write_snapshot", lambda snap: snapshots.append(snap)
+    )
 
     result = sync._prepare_folders_and_rules(
         _preparation(executor, False), [_folder_data("Replace")]
     )
 
     assert scanned == [{"Keep": "keep-id"}]
-    assert result[0] == existing
+    assert result is not None
+    assert result.existing_folders == existing
+    assert result.deleted_folders == [("Replace", "replace-id")]
+    assert result.deletion_occurred is False
+    assert len(snapshots) == 1
 
 
 @pytest.mark.parametrize(
@@ -368,6 +380,7 @@ def test_prepare_deletion_outcomes(monkeypatch, outcomes, expected_folders, wait
     existing = {"A": "a-id", "B": "b-id"}
     monkeypatch.setattr(sync, "verify_access_and_get_folders", lambda *args: existing)
     monkeypatch.setattr(sync, "get_all_existing_rules", lambda *args: set())
+    monkeypatch.setattr(sync.profile, "write_snapshot", lambda _snap: None)
 
     def delete(_client, _profile, name, _folder_id):
         if outcomes[name] == "raise":
@@ -383,7 +396,9 @@ def test_prepare_deletion_outcomes(monkeypatch, outcomes, expected_folders, wait
         [_folder_data("A"), _folder_data("B")],
     )
 
-    assert result[0] == expected_folders
+    assert result is not None
+    assert result.existing_folders == expected_folders
+    assert result.deleted_folders == [("A", "a-id"), ("B", "b-id")]
     assert len(waits_seen) == waits
     if waits:
         assert waits_seen == [(60, "Waiting for deletions to propagate")]
@@ -397,10 +412,15 @@ def test_prepare_rules_future_success(monkeypatch):
     monkeypatch.setattr(sync, "get_all_existing_rules", lambda *args: {"rule"})
     monkeypatch.setattr(sync, "delete_folder", lambda *args: True)
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: None)
+    monkeypatch.setattr(sync.profile, "write_snapshot", lambda _snap: None)
 
-    assert sync._prepare_folders_and_rules(
+    result = sync._prepare_folders_and_rules(
         _preparation(executor, False), [_folder_data("Folder")]
-    ) == ({}, {"rule"})
+    )
+    assert result is not None
+    assert result.existing_folders == {}
+    assert result.existing_rules == {"rule"}
+    assert result.deletion_occurred is True
 
 
 def test_prepare_rules_future_failure_returns_empty_set(monkeypatch, caplog):
@@ -419,7 +439,9 @@ def test_prepare_rules_future_failure_returns_empty_set(monkeypatch, caplog):
             _preparation(executor, True), [_folder_data("Folder")]
         )
 
-    assert result == ({"Folder": "id"}, set())
+    assert result is not None
+    assert result.existing_folders == {"Folder": "id"}
+    assert result.existing_rules == set()
     assert "Failed to fetch existing rules in background: rules failed" in caplog.text
 
 
@@ -427,6 +449,7 @@ def test_prepare_submits_rules_before_delete_and_preserves_duplicate_targets(
     monkeypatch,
 ):
     executor = _ImmediateExecutor()
+    snapshots: list[object] = []
 
     def verify(*args):
         return {"Folder": "id"}
@@ -444,6 +467,9 @@ def test_prepare_submits_rules_before_delete_and_preserves_duplicate_targets(
 
     monkeypatch.setattr(sync, "delete_folder", delete)
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: None)
+    monkeypatch.setattr(
+        sync.profile, "write_snapshot", lambda snap: snapshots.append(snap)
+    )
 
     sync._prepare_folders_and_rules(
         _preparation(executor, False),
@@ -452,3 +478,4 @@ def test_prepare_submits_rules_before_delete_and_preserves_duplicate_targets(
 
     assert executor.submissions[:3] == ["rules", "delete", "delete"]
     assert delete_calls == ["Folder", "Folder"]
+    assert len(snapshots) == 1
