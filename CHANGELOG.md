@@ -181,6 +181,7 @@
 
 **Merged pull requests:**
 
+- fix\(sync\): restore missing folders despite pending deletes [\#1454](https://github.com/abhimehro/ctrld-sync/pull/1454) ([abhimehro](https://github.com/abhimehro))
 - feat\(sync\): recover incomplete Control D sync after delete/recreate [\#1453](https://github.com/abhimehro/ctrld-sync/pull/1453) ([abhimehro](https://github.com/abhimehro))
 - chore\(ci\): remove pull\_request/issues triggers from copilot-setup-steps.yml [\#1437](https://github.com/abhimehro/ctrld-sync/pull/1437) ([abhimehro](https://github.com/abhimehro))
 - chore\(qa\): simplify temp plan file cleanup and drop redundant profile count calculation [\#1435](https://github.com/abhimehro/ctrld-sync/pull/1435) ([abhimehro](https://github.com/abhimehro))
