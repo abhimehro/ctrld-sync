@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import time
 from dataclasses import dataclass
 from enum import Enum, auto
 
@@ -38,16 +37,9 @@ def list_existing_folders(client: httpx.Client, profile_id: str) -> dict[str, st
     Returns empty dict on error.
     """
     try:
-        data = sync._api_get(client, f"{config.API_BASE}/{profile_id}/groups").json()
-        folders = data.get("body", {}).get("groups", [])
-        result = {}
-        for f in folders:
-            if not f.get("group") or not f.get("PK"):
-                continue
-            pk = str(f["PK"])
-            if validate_folder_id(pk):
-                result[f["group"].strip()] = pk
-        return result
+        response = sync._api_get(client, f"{config.API_BASE}/{profile_id}/groups")
+        parsed = _parse_folders_response(response.json())
+        return {} if parsed is None else parsed
     except (httpx.HTTPError, KeyError) as e:
         hint = ""
         if isinstance(e, httpx.HTTPStatusError):
@@ -100,64 +92,47 @@ def verify_access_and_get_folders(
     """
     url = f"{config.API_BASE}/{profile_id}/groups"
 
-    for attempt in range(api_client.MAX_RETRIES):
-        try:
-            resp = client.get(url)
-            resp.raise_for_status()
-            return _parse_folders_response(resp.json())
+    try:
+        response = sync._api_get(client, url)
+        return _parse_folders_response(response.json())
+    except httpx.HTTPStatusError as e:
+        code = e.response.status_code
+        if code in (401, 403, 404):
+            error_messages = {
+                401: [
+                    "❌ Authentication Failed: The API Token is invalid.",
+                    "   Please check your token at: https://controld.com/account/manage-account",
+                ],
+                403: [
+                    f"🚫 Access Denied: Token lacks permission for Profile {sanitize_for_log(profile_id)}."
+                ],
+                404: [
+                    f"🔍 Profile Not Found: The ID '{sanitize_for_log(profile_id)}' does not exist.",
+                    "   Please verify the Profile ID from your Control D Dashboard URL.",
+                ],
+            }
+            for line in error_messages.get(code, []):
+                sync.log.critical(f"{Colors.FAIL}{line}{Colors.ENDC}")
+            return None
 
-        except httpx.HTTPStatusError as e:
-            code = e.response.status_code
-            if code in (401, 403, 404):
-                error_messages = {
-                    401: [
-                        "❌ Authentication Failed: The API Token is invalid.",
-                        "   Please check your token at: https://controld.com/account/manage-account",
-                    ],
-                    403: [
-                        f"🚫 Access Denied: Token lacks permission for Profile {sanitize_for_log(profile_id)}."
-                    ],
-                    404: [
-                        f"🔍 Profile Not Found: The ID '{sanitize_for_log(profile_id)}' does not exist.",
-                        "   Please verify the Profile ID from your Control D Dashboard URL.",
-                    ],
-                }
-                for line in error_messages.get(code, []):
-                    sync.log.critical(f"{Colors.FAIL}{line}{Colors.ENDC}")
-                return None
-
-            if attempt == api_client.MAX_RETRIES - 1:
-                sync.log.error(f"API Request Failed ({code}): {sanitize_for_log(e)}")
-                return None
-
-        except httpx.RequestError as err:
-            if attempt == api_client.MAX_RETRIES - 1:
-                hint = (
-                    f" | hint: {_TIMEOUT_HINT}"
-                    if isinstance(err, httpx.TimeoutException)
-                    else (
-                        f" | hint: {_CONNECT_ERROR_HINT}"
-                        if isinstance(err, httpx.ConnectError)
-                        else ""
-                    )
-                )
-                sync.log.error(
-                    "Network error during access verification: %s%s",
-                    sanitize_for_log(err),
-                    hint,
-                )
-                return None
-
-        wait_time = api_client.RETRY_DELAY * (2**attempt)
-        sync.log.warning(
-            "Request failed (attempt %d/%d). Retrying in %ds...",
-            attempt + 1,
-            api_client.MAX_RETRIES,
-            wait_time,
+        sync.log.error(f"API Request Failed ({code}): {sanitize_for_log(e)}")
+        return None
+    except httpx.RequestError as err:
+        hint = (
+            f" | hint: {_TIMEOUT_HINT}"
+            if isinstance(err, httpx.TimeoutException)
+            else (
+                f" | hint: {_CONNECT_ERROR_HINT}"
+                if isinstance(err, httpx.ConnectError)
+                else ""
+            )
         )
-        time.sleep(wait_time)
-
-    return None
+        sync.log.error(
+            "Network error during access verification: %s%s",
+            sanitize_for_log(err),
+            hint,
+        )
+        return None
 
 
 def delete_folder(
