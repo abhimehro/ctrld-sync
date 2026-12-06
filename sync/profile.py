@@ -454,18 +454,34 @@ def _process_folders(
     Process folders one at a time and return the success count.
 
     Overlapping folder writes trip Control D rate limits, so this stays serial.
+    Folders are submitted one-at-a-time to a single worker so Ctrl+C on the CLI
+    thread drains the in-flight create/push before stopping; later folders are
+    never queued (unlike the old submit-all pool).
     """
     intents = describe_apply_intents(folder_data_list)
     success_count = 0
-    for folder_data, intent in zip(folder_data_list, intents, strict=True):
-        folder_name = folder_data["group"]["group"].strip()
-        try:
-            if process_single_folder(ctx, folder_data, intent):
-                success_count += 1
-        except (OSError, RuntimeError, TypeError, ValueError, KeyError) as e:
-            sync.log.error(
-                f"Failed to process folder '{sanitize_for_log(folder_name)}': {sanitize_for_log(e)}"
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+        for folder_data, intent in zip(folder_data_list, intents, strict=True):
+            folder_name = folder_data["group"]["group"].strip()
+            future = executor.submit(
+                process_single_folder, ctx, folder_data, intent
             )
+            try:
+                ok = future.result()
+            except KeyboardInterrupt:
+                # Drain the in-flight folder, then stop before the next one.
+                ok = future.result()
+                if ok:
+                    success_count += 1
+                raise
+            except (OSError, RuntimeError, TypeError, ValueError, KeyError) as e:
+                sync.log.error(
+                    f"Failed to process folder '{sanitize_for_log(folder_name)}': "
+                    f"{sanitize_for_log(e)}"
+                )
+                continue
+            if ok:
+                success_count += 1
 
     return success_count
 
