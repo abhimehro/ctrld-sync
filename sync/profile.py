@@ -450,29 +450,22 @@ def _process_folders(
     ctx: SyncContext,
     folder_data_list: list[FolderData],
 ) -> int:
-    """Process folders serially (max_workers=1) and return the success count."""
+    """
+    Process folders one at a time and return the success count.
+
+    Overlapping folder writes trip Control D rate limits, so this stays serial.
+    """
     intents = describe_apply_intents(folder_data_list)
     success_count = 0
-    # CRITICAL FIX: Switch to Serial Processing (1 worker)
-    # This prevents API rate limits and ensures stability for large folders.
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-        future_to_folder = {
-            executor.submit(
-                process_single_folder, ctx, folder_data, intent
-            ): folder_data
-            for folder_data, intent in zip(folder_data_list, intents, strict=True)
-        }
-
-        for future in concurrent.futures.as_completed(future_to_folder):
-            folder_data = future_to_folder[future]
-            folder_name = folder_data["group"]["group"].strip()
-            try:
-                if future.result():
-                    success_count += 1
-            except (OSError, RuntimeError, TypeError, ValueError, KeyError) as e:
-                sync.log.error(
-                    f"Failed to process folder '{sanitize_for_log(folder_name)}': {sanitize_for_log(e)}"
-                )
+    for folder_data, intent in zip(folder_data_list, intents, strict=True):
+        folder_name = folder_data["group"]["group"].strip()
+        try:
+            if process_single_folder(ctx, folder_data, intent):
+                success_count += 1
+        except (OSError, RuntimeError, TypeError, ValueError, KeyError) as e:
+            sync.log.error(
+                f"Failed to process folder '{sanitize_for_log(folder_name)}': {sanitize_for_log(e)}"
+            )
 
     return success_count
 
