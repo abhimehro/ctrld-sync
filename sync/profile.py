@@ -450,7 +450,8 @@ def _process_folders(
     ctx: SyncContext,
     folder_data_list: list[FolderData],
 ) -> int:
-    """Process folders one at a time and return the success count.
+    """
+    Process folders one at a time and return the success count.
 
     Overlapping folder writes trip Control D rate limits, so this stays serial.
     """
