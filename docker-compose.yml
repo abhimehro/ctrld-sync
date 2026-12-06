@@ -10,10 +10,11 @@ services:
       PROFILE: ${PROFILE:-}
       NO_COLOR: ${NO_COLOR:-}
       JSON_LOG: ${JSON_LOG:-}
+      # cache.get_cache_dir() uses $XDG_CACHE_HOME/ctrld-sync (see cache.py)
+      XDG_CACHE_HOME: /app/.cache
 
-    # cache.get_cache_dir() → ~/.cache/ctrld-sync for appuser (see cache.py)
     volumes:
-      - ./cache:/home/appuser/.cache/ctrld-sync
+      - ./cache:/app/.cache
 
     restart: "no"
     stop_grace_period: 30s
