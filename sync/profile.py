@@ -446,33 +446,51 @@ def process_single_folder(
 _process_single_folder = process_single_folder
 
 
+def _await_folder_future(
+    future: concurrent.futures.Future[bool],
+    folder_name: str,
+) -> bool:
+    """Wait for one folder future; log known apply errors as soft failures."""
+    try:
+        return bool(future.result())
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError) as error:
+        sync.log.error(
+            f"Failed to process folder '{sanitize_for_log(folder_name)}': "
+            f"{sanitize_for_log(error)}"
+        )
+        return False
+
+
 def _process_folders(
     ctx: SyncContext,
     folder_data_list: list[FolderData],
 ) -> int:
-    """Process folders serially (max_workers=1) and return the success count."""
+    """
+    Process folders one at a time and return the success count.
+
+    Overlapping folder writes trip Control D rate limits, so this stays serial.
+    Folders are submitted one-at-a-time to a single worker so Ctrl+C on the CLI
+    thread drains the in-flight create/push before stopping; later folders are
+    never queued (unlike the old submit-all pool).
+    """
     intents = describe_apply_intents(folder_data_list)
     success_count = 0
-    # CRITICAL FIX: Switch to Serial Processing (1 worker)
-    # This prevents API rate limits and ensures stability for large folders.
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-        future_to_folder = {
-            executor.submit(
-                process_single_folder, ctx, folder_data, intent
-            ): folder_data
-            for folder_data, intent in zip(folder_data_list, intents, strict=True)
-        }
-
-        for future in concurrent.futures.as_completed(future_to_folder):
-            folder_data = future_to_folder[future]
+        for folder_data, intent in zip(folder_data_list, intents, strict=True):
             folder_name = folder_data["group"]["group"].strip()
+            future = executor.submit(
+                process_single_folder, ctx, folder_data, intent
+            )
             try:
-                if future.result():
+                succeeded = _await_folder_future(future, folder_name)
+            except KeyboardInterrupt:
+                # Drain the in-flight folder, then stop before the next one.
+                succeeded = bool(future.result())
+                if succeeded:
                     success_count += 1
-            except (OSError, RuntimeError, TypeError, ValueError, KeyError) as e:
-                sync.log.error(
-                    f"Failed to process folder '{sanitize_for_log(folder_name)}': {sanitize_for_log(e)}"
-                )
+                raise
+            if succeeded:
+                success_count += 1
 
     return success_count
 

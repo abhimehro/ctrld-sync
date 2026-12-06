@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import concurrent.futures
+import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -479,3 +481,74 @@ def test_prepare_submits_rules_before_delete_and_preserves_duplicate_targets(
     assert executor.submissions[:3] == ["rules", "delete", "delete"]
     assert delete_calls == ["Folder", "Folder"]
     assert len(snapshots) == 1
+
+
+def test_process_folders_serial_one_at_a_time(monkeypatch):
+    """Folders are submitted one-by-one in order."""
+    order: list[str] = []
+
+    def fake_process(ctx, folder_data, intent=None):
+        order.append(folder_data["group"]["group"])
+        return True
+
+    monkeypatch.setattr(sync.profile, "process_single_folder", fake_process)
+
+    count = sync.profile._process_folders(
+        _poll_context(),
+        [_folder_data("A"), _folder_data("B"), _folder_data("C")],
+    )
+
+    assert count == 3
+    assert order == ["A", "B", "C"]
+
+
+def test_process_folders_keyboard_interrupt_drains_inflight(monkeypatch):
+    """Ctrl+C during wait drains the current folder and skips the rest."""
+    order: list[str] = []
+    gate = threading.Event()
+    started = threading.Event()
+    raise_once = {"armed": True}
+    original_result = concurrent.futures.Future.result
+
+    def fake_process(ctx, folder_data, intent=None):
+        name = folder_data["group"]["group"]
+        order.append(f"start:{name}")
+        started.set()
+        assert gate.wait(timeout=2)
+        order.append(f"done:{name}")
+        return True
+
+    def result_with_ki(self, timeout=None):  # noqa: ANN001
+        # Raise once while the worker is mid-flight (gate still closed).
+        if not raise_once["armed"]:
+            return original_result(self, timeout)
+        if not started.is_set():
+            return original_result(self, timeout)
+        if gate.is_set():
+            return original_result(self, timeout)
+        raise_once["armed"] = False
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sync.profile, "process_single_folder", fake_process)
+    monkeypatch.setattr(concurrent.futures.Future, "result", result_with_ki)
+
+    caught: list[BaseException] = []
+
+    def target() -> None:
+        try:
+            sync.profile._process_folders(
+                _poll_context(),
+                [_folder_data("A"), _folder_data("B")],
+            )
+        except KeyboardInterrupt as exc:
+            caught.append(exc)
+
+    worker = threading.Thread(target=target)
+    worker.start()
+    assert started.wait(timeout=2)
+    time.sleep(0.05)
+    gate.set()
+    worker.join(timeout=5)
+
+    assert len(caught) == 1
+    assert order == ["start:A", "done:A"]
