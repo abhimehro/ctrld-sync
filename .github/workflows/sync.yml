@@ -30,8 +30,25 @@ jobs:
       - name: Install dependencies
         run: uv sync --all-extras
 
+      - name: Restore recovery cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ./.cache/ctrld-sync
+          key: ctrld-sync-recovery-${{ github.repository }}-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            ctrld-sync-recovery-${{ github.repository }}-${{ runner.os }}-
+
       - name: Run sync script
         env:
           TOKEN: ${{ secrets.TOKEN }}
           PROFILE: ${{ secrets.PROFILE }}
+          # Persist recovery snapshots across scheduled runs on ephemeral runners.
+          XDG_CACHE_HOME: ${{ github.workspace }}/.cache
         run: uv run python main.py
+
+      - name: Save recovery cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ./.cache/ctrld-sync
+          key: ctrld-sync-recovery-${{ github.repository }}-${{ runner.os }}-${{ github.run_id }}
