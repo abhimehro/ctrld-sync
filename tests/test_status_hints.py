@@ -284,7 +284,7 @@ class TestListExistingFoldersHints:
         )
 
         mock_log = MagicMock()
-        with patch("sync._api_get", side_effect=err):
+        with patch("sync.folders._api_get", side_effect=err):
             with patch("sync.log", mock_log):
                 result = main.list_existing_folders(mock_client, "profile123")
 
@@ -302,7 +302,7 @@ class TestListExistingFoldersHints:
         )
 
         mock_log = MagicMock()
-        with patch("sync._api_get", side_effect=err):
+        with patch("sync.folders._api_get", side_effect=err):
             with patch("sync.log", mock_log):
                 result = main.list_existing_folders(mock_client, "profile123")
 
@@ -320,7 +320,7 @@ class TestListExistingFoldersHints:
         )
 
         mock_log = MagicMock()
-        with patch("sync._api_get", side_effect=err):
+        with patch("sync.folders._api_get", side_effect=err):
             with patch("sync.log", mock_log):
                 result = main.list_existing_folders(mock_client, "profile123")
 
@@ -334,7 +334,7 @@ class TestListExistingFoldersHints:
         err = httpx.TimeoutException("timed out", request=mock_request)
 
         mock_log = MagicMock()
-        with patch("sync._api_get", side_effect=err):
+        with patch("sync.folders._api_get", side_effect=err):
             with patch("sync.log", mock_log):
                 result = main.list_existing_folders(mock_client, "profile123")
 
@@ -564,7 +564,7 @@ class TestConnectErrorHint:
         mock_client = MagicMock()
         mock_log = MagicMock()
 
-        with patch("sync._api_get", side_effect=self._connect_error()):
+        with patch("sync.folders._api_get", side_effect=self._connect_error()):
             with patch("sync.log", mock_log):
                 result = main.list_existing_folders(mock_client, "profile123")
 
@@ -579,7 +579,7 @@ class TestConnectErrorHint:
         err = httpx.TimeoutException("timed out", request=mock_request)
         mock_log = MagicMock()
 
-        with patch("sync._api_get", side_effect=err):
+        with patch("sync.folders._api_get", side_effect=err):
             with patch("sync.log", mock_log):
                 result = main.list_existing_folders(mock_client, "profile123")
 
