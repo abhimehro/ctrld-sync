@@ -11,7 +11,7 @@ import httpx
 import api_client
 import config
 import sync
-from api_client import _CONNECT_ERROR_HINT, _TIMEOUT_HINT
+from api_client import _CONNECT_ERROR_HINT, _TIMEOUT_HINT, _api_get
 from display import Colors
 from models import RuleAction, SyncContext
 from validation import sanitize_for_log, validate_folder_id
@@ -37,7 +37,7 @@ def list_existing_folders(client: httpx.Client, profile_id: str) -> dict[str, st
     Returns empty dict on error.
     """
     try:
-        response = sync._api_get(client, f"{config.API_BASE}/{profile_id}/groups")
+        response = _api_get(client, f"{config.API_BASE}/{profile_id}/groups")
         parsed = _parse_folders_response(response.json())
         return {} if parsed is None else parsed
     except (httpx.HTTPError, KeyError) as e:
@@ -93,7 +93,7 @@ def verify_access_and_get_folders(
     url = f"{config.API_BASE}/{profile_id}/groups"
 
     try:
-        response = sync._api_get(client, url)
+        response = _api_get(client, url)
         return _parse_folders_response(response.json())
     except httpx.HTTPStatusError as e:
         code = e.response.status_code
@@ -256,7 +256,7 @@ def _poll_for_folder_id(ctx: SyncContext, name: str) -> str | None:
 
 def _poll_folder_attempt(ctx: SyncContext, name: str) -> _GroupLookupResult:
     """Fetch and inspect one folder-poll response."""
-    data = sync._api_get(
+    data = _api_get(
         ctx.client, f"{config.API_BASE}/{ctx.profile_id}/groups"
     ).json()
     groups = data.get("body", {}).get("groups", [])
