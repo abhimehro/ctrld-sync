@@ -8,32 +8,26 @@ server errors) while respecting API constraints.
 
 ## Current Implementation
 
-**Location:** `main.py::_retry_request()` (line ~845)
+**Location:** `api_client.py` — `_retry_request()`, `retry_with_jitter()`, and
+`_handle_rate_limit()` for HTTP 429.
 
 **Key characteristics:**
 
 - Max retries: 10 attempts (configurable via `MAX_RETRIES`)
 - Base delay: 1 second (configurable via `RETRY_DELAY`)
-- Exponential backoff: `delay * (2^attempt)` → 1s, 2s, 4s, 8s, 16s, ...
+- Exponential backoff with **full jitter** via `retry_with_jitter()`: delay drawn
+  uniformly from `[0, min(delay * 2^attempt, MAX_RETRY_DELAY))`
+- On 429: honors integer `Retry-After` seconds when present; otherwise falls
+  back to jittered backoff
 - Smart error handling: Don't retry 4xx errors except 429 (rate limit)
 - Security-aware: Sanitizes error messages in logs
 
-## Jitter Pattern (Recommended)
+## Jitter Pattern
 
 **Why jitter matters:** When multiple requests fail simultaneously (e.g., API
 outage), synchronized retries create "thundering herd" - all clients retry at
 exact same time, overwhelming the recovering server. Jitter randomizes retry
 timing to spread load.
-
-**Implementation formula:**
-
-```python
-import random
-
-wait_time = (delay * (2**attempt)) * (0.5 + random.random())
-```
-
-This adds ±50% randomness: a 4s backoff becomes 2-6s range.
 
 **Maintainer rationale (from discussion #219):**
 
@@ -45,9 +39,10 @@ This adds ±50% randomness: a 4s backoff becomes 2-6s range.
 
 **Unit tests:**
 
-- Verify jitter stays within bounds (0.5x to 1.5x base delay)
+- Verify jitter stays within bounds (0 to capped exponential window)
 - Confirm 4xx errors (except 429) still don't retry
 - Check max retries still respected
+- Cover `Retry-After` on 429 when the header is present
 
 **Integration tests:**
 
@@ -65,16 +60,13 @@ I/O.
    should be immediate.
 2. **Don't exceed max backoff** - cap total wait time to prevent indefinite
    delays.
-3. **Be cautious with 429 responses** - current behavior still uses jittered
-   exponential backoff; once `Retry-After` handling is implemented, jitter
-   should be disabled in favor of the header-specified delay.
+3. **Honor `Retry-After` on 429** - when the header is a valid integer, sleep that
+   many seconds instead of jittered backoff.
 4. **Don't break existing behavior** - ensure 4xx non-retryable errors still
    fail fast.
 
 ## Future Improvements
 
-- **Rate limit header parsing:** Implement proper `Retry-After` handling for 429
-  responses (and bypass jitter when a valid `Retry-After` value is present)
 - **Circuit breaker:** Stop retrying after consecutive failures to prevent
   cascading failures
 - **Per-endpoint tracking:** Different backoff strategies for read vs. write
