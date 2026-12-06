@@ -11,8 +11,10 @@ services:
       PROFILE: ${PROFILE:-}
       NO_COLOR: ${NO_COLOR:-}
       JSON_LOG: ${JSON_LOG:-}
+      # Durable recovery/blocklist cache (must match the volume mount below).
+      XDG_CACHE_HOME: /app/.cache
 
-    # Mount volumes for configuration and persistent data (optional)
+    # Mount volumes for configuration and persistent recovery snapshots
     volumes:
       - ./cache:/app/.cache
 
