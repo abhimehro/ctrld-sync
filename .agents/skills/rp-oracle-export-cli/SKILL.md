@@ -86,11 +86,7 @@ Infer the prompt type from the request:
 - **Plan** for design / approach / implementation-plan / architectural audit /
   code evaluation requests — even if the user says "review" or "audit", if there
   are no diffs involved, this is a Plan
-- **Question** only when the user is asking a specific, bounded question with a
-  clear answer
-- **When in doubt, default to Plan.** Generic or open-ended requests ("look into
-  X", "help me with Y", "figure out Z") produce better results with the Plan
-  preset, which gives the receiving model structured guidance.
+- otherwise **Question** when that is clearly implied
 
 If the request is vague:
 
@@ -189,8 +185,8 @@ If there is any real doubt that the fast path will fully cover the task, use
 Otherwise use `context_builder`:
 
 ```bash
-rp-cli -w <window_id> -e 'builder "<task>The actual problem to solve — not about exporting or prompting</task>
-<context>Scope: <what you found>.</context>" --response-type clarify'
+rp-cli -w <window_id> -e 'builder "<task>Question / plan request here</task>
+<context>Scope: <what you found>. Keep the export focused.</context>" --response-type clarify'
 
 rp-cli -w <window_id> -e 'builder "<task>Code review of changes against <confirmed_scope>.</task>
 <context>Intent: code review. Branch: <branch_name>.</context>" --response-type clarify'
@@ -238,8 +234,8 @@ relative and repo-local under `prompt-exports/`.
 
 Preset mapping:
 
-- `Question` → `standard` (only for specific, bounded questions)
-- `Plan` → `plan` (default for generic, open-ended, or ambiguous requests)
+- `Question` → `standard`
+- `Plan` → `plan`
 - `Review` → `codeReview`
 
 ```bash
@@ -267,10 +263,6 @@ rp-cli -w <window_id> -e 'prompt export "prompt-exports/<unique filename>.md" --
   gives you enough detail for a better filename
 - Writing to an absolute path or outside the repo by default when the user did
   not ask for that
-- Passing export/prompt meta-framing to `context_builder` — instructions like
-  "export a prompt for X" or "build context for a ChatGPT prompt about Y" cause
-  the builder to write a prompt _about prompting_ instead of a prompt that
-  solves X. Always pass the extracted task directly.
 
 Report the final export path, prompt type, whether you used the fast path or
 `context_builder`, and token count if available.
