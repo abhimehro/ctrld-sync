@@ -112,7 +112,7 @@ def test_extract_non_string_group_propagates():
 )
 def test_poll_malformed_response_is_retryable(monkeypatch, payload, warns, caplog):
     responses = [_Response(payload)] * (api_client.MAX_RETRIES + 1)
-    monkeypatch.setattr(sync, "_api_get", lambda *args: responses.pop(0))
+    monkeypatch.setattr(sync.folders, "_api_get", lambda *args: responses.pop(0))
     waits: list[tuple[int, str]] = []
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: waits.append(args))
 
@@ -130,7 +130,7 @@ def test_poll_malformed_response_is_retryable(monkeypatch, payload, warns, caplo
 
 def test_poll_finds_folder_on_first_attempt(monkeypatch, caplog):
     monkeypatch.setattr(
-        sync,
+        sync.folders,
         "_api_get",
         lambda *args: _Response(
             {"body": {"groups": [{"group": "Folder", "PK": "id"}]}}
@@ -152,7 +152,7 @@ def test_poll_finds_folder_after_misses(monkeypatch):
         _Response({"body": {"groups": []}}),
         _Response({"body": {"groups": [{"group": "Folder", "PK": "id"}]}}),
     ]
-    monkeypatch.setattr(sync, "_api_get", lambda *args: responses.pop(0))
+    monkeypatch.setattr(sync.folders, "_api_get", lambda *args: responses.pop(0))
     waits: list[tuple[int, str]] = []
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: waits.append(args))
 
@@ -175,7 +175,7 @@ def test_poll_retry_exhaustion_has_exact_calls_waits_and_final_error(
         get_calls.append(1)
         return responses.pop(0)
 
-    monkeypatch.setattr(sync, "_api_get", side_effect)
+    monkeypatch.setattr(sync.folders, "_api_get", side_effect)
     waits: list[tuple[int, str]] = []
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: waits.append(args))
 
@@ -200,7 +200,7 @@ def test_poll_fetch_exception_then_success_logs_zero_based_attempt(monkeypatch, 
         _Response(error=ValueError("bad response")),
         _Response({"body": {"groups": [{"group": "Folder", "PK": "id"}]}}),
     ]
-    monkeypatch.setattr(sync, "_api_get", lambda *args: responses.pop(0))
+    monkeypatch.setattr(sync.folders, "_api_get", lambda *args: responses.pop(0))
     waits: list[tuple[int, str]] = []
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: waits.append(args))
 
@@ -222,7 +222,7 @@ def test_poll_non_string_group_is_swallowed_and_warned(monkeypatch, caplog):
         _Response({"body": {"groups": [{"group": 42}]}}),
         _Response({"body": {"groups": [{"group": "Folder", "PK": "id"}]}}),
     ]
-    monkeypatch.setattr(sync, "_api_get", lambda *args: responses.pop(0))
+    monkeypatch.setattr(sync.folders, "_api_get", lambda *args: responses.pop(0))
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: None)
 
     with caplog.at_level("WARNING", logger=sync.log.name):
@@ -237,7 +237,7 @@ def test_poll_matching_group_without_pk_continues(monkeypatch):
         _Response({"body": {"groups": [{"group": "Folder"}]}}),
         _Response({"body": {"groups": [{"group": "Folder", "PK": "id"}]}}),
     ]
-    monkeypatch.setattr(sync, "_api_get", lambda *args: responses.pop(0))
+    monkeypatch.setattr(sync.folders, "_api_get", lambda *args: responses.pop(0))
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: None)
 
     assert sync._poll_for_folder_id(_poll_context(), "Folder") == "id"
@@ -245,7 +245,7 @@ def test_poll_matching_group_without_pk_continues(monkeypatch):
 
 def test_poll_invalid_pk_returns_without_wait_or_final_error(monkeypatch, caplog):
     monkeypatch.setattr(
-        sync,
+        sync.folders,
         "_api_get",
         lambda *args: _Response(
             {"body": {"groups": [{"group": "Folder", "PK": "../invalid"}]}}
@@ -266,7 +266,7 @@ def test_poll_invalid_pk_returns_without_wait_or_final_error(monkeypatch, caplog
 
 def test_poll_stops_on_first_invalid_duplicate_before_valid(monkeypatch, caplog):
     monkeypatch.setattr(
-        sync,
+        sync.folders,
         "_api_get",
         lambda *args: _Response(
             {
