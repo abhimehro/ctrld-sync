@@ -4,14 +4,83 @@ from __future__ import annotations
 
 import concurrent.futures
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 import httpx
 
 import sync
 from display import Colors
 from gh_client import fetch_folder_data
-from models import FolderData, PlanEntry
+from models import FolderData, PlanEntry, RuleAction
 from validation import sanitize_for_log
+
+
+@dataclass(frozen=True, slots=True)
+class ApplyRuleBatch:
+    """One action + hostname batch that live apply would push for a folder."""
+
+    action: RuleAction
+    hostnames: list[str]
+
+
+@dataclass(frozen=True, slots=True)
+class ApplyFolderIntent:
+    """Canonical per-folder intent shared by dry-run plan and live apply."""
+
+    name: str
+    main_action: RuleAction
+    batches: tuple[ApplyRuleBatch, ...]
+
+    @property
+    def total_rules(self) -> int:
+        return sum(len(batch.hostnames) for batch in self.batches)
+
+
+def _hostnames_from_rules(rules: list | None) -> list[str]:
+    if not rules:
+        return []
+    return [pk for rule in rules if (pk := rule.get("PK"))]
+
+
+def describe_apply_intents(
+    folder_data_list: Sequence[FolderData],
+) -> list[ApplyFolderIntent]:
+    """Derive the exact folder/rule intents that live apply will execute.
+
+    Dry-run plans and live apply must agree on these intents so plan-versus-
+    apply equivalence can be tested without duplicating extraction logic.
+    """
+    intents: list[ApplyFolderIntent] = []
+    for folder_data in folder_data_list:
+        grp = folder_data["group"]
+        name = grp["group"].strip()
+        main_do = grp.get("action", {}).get("do", 0)
+        main_status = grp.get("action", {}).get("status", 1)
+        main_action = RuleAction(do=main_do, status=main_status)
+
+        if "rule_groups" in folder_data:
+            batches = tuple(
+                ApplyRuleBatch(
+                    action=RuleAction(
+                        do=rule_group.get("action", {}).get("do", 0),
+                        status=rule_group.get("action", {}).get("status", 1),
+                    ),
+                    hostnames=_hostnames_from_rules(rule_group.get("rules", [])),
+                )
+                for rule_group in folder_data["rule_groups"]
+            )
+        else:
+            batches = (
+                ApplyRuleBatch(
+                    action=main_action,
+                    hostnames=_hostnames_from_rules(folder_data.get("rules", [])),
+                ),
+            )
+
+        intents.append(
+            ApplyFolderIntent(name=name, main_action=main_action, batches=batches)
+        )
+    return intents
 
 
 def _fetch_all_folder_data(folder_urls: Sequence[str]) -> list[FolderData] | None:
@@ -61,42 +130,37 @@ def _fetch_all_folder_data(folder_urls: Sequence[str]) -> list[FolderData] | Non
 
 
 def _build_plan_entry(profile_id: str, folder_data_list: list[FolderData]) -> PlanEntry:
-    """Builds the plan entry for a given profile."""
-    plan_entry: PlanEntry = {"profile": profile_id, "folders": []}
-    for folder_data in folder_data_list:
-        grp = folder_data["group"]
-        name = grp["group"].strip()
+    """Builds the plan entry for a given profile.
 
+    Plan folder names/rule counts/actions are derived from the same apply
+    intents that live sync executes, preserving plan-versus-apply equivalence.
+    """
+    intents = describe_apply_intents(folder_data_list)
+    plan_entry: PlanEntry = {"profile": profile_id, "folders": []}
+
+    for folder_data, intent in zip(folder_data_list, intents, strict=True):
         if "rule_groups" in folder_data:
-            # Multi-action format
-            # OPTIMIZATION: C-speed list comprehension avoids Python loop overhead, benchmarking ~20% faster than sum(generator)
-            total_rules = sum(
-                [len(rg.get("rules", [])) for rg in folder_data["rule_groups"]]
-            )
             plan_entry["folders"].append(
                 {
-                    "name": name,
-                    "rules": total_rules,
+                    "name": intent.name,
+                    "rules": intent.total_rules,
                     "rule_groups": [
                         {
-                            "rules": len(rg.get("rules", [])),
-                            "action": rg.get("action", {}).get("do"),
-                            "status": rg.get("action", {}).get("status"),
+                            "rules": len(batch.hostnames),
+                            "action": batch.action.do,
+                            "status": batch.action.status,
                         }
-                        for rg in folder_data["rule_groups"]
+                        for batch in intent.batches
                     ],
                 }
             )
         else:
-            # Legacy single-action format
-            # OPTIMIZATION: C-speed list comprehension avoids Python loop overhead, benchmarking ~20% faster than sum(generator)
-            rules_count = len([1 for r in folder_data.get("rules", []) if r.get("PK")])
             plan_entry["folders"].append(
                 {
-                    "name": name,
-                    "rules": rules_count,
-                    "action": grp.get("action", {}).get("do"),
-                    "status": grp.get("action", {}).get("status"),
+                    "name": intent.name,
+                    "rules": intent.total_rules,
+                    "action": intent.main_action.do,
+                    "status": intent.main_action.status,
                 }
             )
     return plan_entry
