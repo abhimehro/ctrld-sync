@@ -16,6 +16,7 @@
 
 **Closed issues:**
 
+- \[repo-automation\] Weekly Retrospective - 2026-11-29 [\#1451](https://github.com/abhimehro/ctrld-sync/issues/1451)
 - Daily QA & Agentic Review — 2026-11-15 [\#1421](https://github.com/abhimehro/ctrld-sync/issues/1421)
 - Daily QA & Agentic Review — 2026-11-14 [\#1419](https://github.com/abhimehro/ctrld-sync/issues/1419)
 - Daily QA & Agentic Review — 2026-11-13 [\#1416](https://github.com/abhimehro/ctrld-sync/issues/1416)
@@ -28,11 +29,13 @@
 - Daily QA & Agentic Review — 2026-11-03 [\#1389](https://github.com/abhimehro/ctrld-sync/issues/1389)
 - Daily QA & Agentic Review — 2026-11-02 [\#1388](https://github.com/abhimehro/ctrld-sync/issues/1388)
 - Daily QA & Agentic Review — 2026-11-01 [\#1386](https://github.com/abhimehro/ctrld-sync/issues/1386)
+- \[repo-automation\] Weekly Retrospective - 2026-11-01 [\#1384](https://github.com/abhimehro/ctrld-sync/issues/1384)
 - Daily QA & Agentic Review — 2026-10-31 [\#1383](https://github.com/abhimehro/ctrld-sync/issues/1383)
 - Daily QA & Agentic Review — 2026-10-30 [\#1378](https://github.com/abhimehro/ctrld-sync/issues/1378)
 - Daily QA & Agentic Review — 2026-10-29 [\#1374](https://github.com/abhimehro/ctrld-sync/issues/1374)
 - Daily QA & Agentic Review — 2026-10-28 [\#1369](https://github.com/abhimehro/ctrld-sync/issues/1369)
 - Daily QA & Agentic Review — 2026-10-27 [\#1365](https://github.com/abhimehro/ctrld-sync/issues/1365)
+- PR sweep escalation: \#1349 release-drafter v7.10.0 SHA bump [\#1355](https://github.com/abhimehro/ctrld-sync/issues/1355)
 - PR sweep escalation: \#1348 gh-aw-actions/setup-cli v0.92.5 SHA bump [\#1354](https://github.com/abhimehro/ctrld-sync/issues/1354)
 - PR sweep escalation: \#1346 codeql-action/upload-sarif v4.39.0 SHA bump [\#1353](https://github.com/abhimehro/ctrld-sync/issues/1353)
 - \[repo-automation\] Weekly Retrospective - 2026-10-25 [\#1352](https://github.com/abhimehro/ctrld-sync/issues/1352)
@@ -181,9 +184,11 @@
 
 **Merged pull requests:**
 
+- refactor\(sync\): route folder access check through shared API retry path [\#1455](https://github.com/abhimehro/ctrld-sync/pull/1455) ([abhimehro](https://github.com/abhimehro))
 - fix\(sync\): restore missing folders despite pending deletes [\#1454](https://github.com/abhimehro/ctrld-sync/pull/1454) ([abhimehro](https://github.com/abhimehro))
 - feat\(sync\): recover incomplete Control D sync after delete/recreate [\#1453](https://github.com/abhimehro/ctrld-sync/pull/1453) ([abhimehro](https://github.com/abhimehro))
 - chore\(ci\): remove pull\_request/issues triggers from copilot-setup-steps.yml [\#1437](https://github.com/abhimehro/ctrld-sync/pull/1437) ([abhimehro](https://github.com/abhimehro))
+- security\(ci\): pin all tag-based GitHub Actions to commit SHAs [\#1436](https://github.com/abhimehro/ctrld-sync/pull/1436) ([abhimehro](https://github.com/abhimehro))
 - chore\(qa\): simplify temp plan file cleanup and drop redundant profile count calculation [\#1435](https://github.com/abhimehro/ctrld-sync/pull/1435) ([abhimehro](https://github.com/abhimehro))
 - chore\(deps\): bump types-pyyaml from 6.0.12.20260906 to 6.0.12.20261111 [\#1418](https://github.com/abhimehro/ctrld-sync/pull/1418) ([dependabot[bot]](https://github.com/apps/dependabot))
 - chore\(deps\): bump ruff from 0.17.3 to 0.17.4 [\#1417](https://github.com/abhimehro/ctrld-sync/pull/1417) ([dependabot[bot]](https://github.com/apps/dependabot))
