@@ -453,10 +453,10 @@ def _await_folder_future(
     """Wait for one folder future; log known apply errors as soft failures."""
     try:
         return bool(future.result())
-    except (OSError, RuntimeError, TypeError, ValueError, KeyError) as e:
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError) as error:
         sync.log.error(
             f"Failed to process folder '{sanitize_for_log(folder_name)}': "
-            f"{sanitize_for_log(e)}"
+            f"{sanitize_for_log(error)}"
         )
         return False
 
@@ -482,14 +482,14 @@ def _process_folders(
                 process_single_folder, ctx, folder_data, intent
             )
             try:
-                ok = _await_folder_future(future, folder_name)
+                succeeded = _await_folder_future(future, folder_name)
             except KeyboardInterrupt:
                 # Drain the in-flight folder, then stop before the next one.
-                ok = bool(future.result())
-                if ok:
+                succeeded = bool(future.result())
+                if succeeded:
                     success_count += 1
                 raise
-            if ok:
+            if succeeded:
                 success_count += 1
 
     return success_count

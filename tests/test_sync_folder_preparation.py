@@ -507,6 +507,8 @@ def test_process_folders_keyboard_interrupt_drains_inflight(monkeypatch):
     order: list[str] = []
     gate = threading.Event()
     started = threading.Event()
+    raise_once = {"armed": True}
+    original_result = concurrent.futures.Future.result
 
     def fake_process(ctx, folder_data, intent=None):
         name = folder_data["group"]["group"]
@@ -516,17 +518,18 @@ def test_process_folders_keyboard_interrupt_drains_inflight(monkeypatch):
         order.append(f"done:{name}")
         return True
 
-    monkeypatch.setattr(sync.profile, "process_single_folder", fake_process)
-
-    raise_ki = {"pending": True}
-    original_result = concurrent.futures.Future.result
-
     def result_with_ki(self, timeout=None):  # noqa: ANN001
-        if raise_ki["pending"] and started.is_set() and not gate.is_set():
-            raise_ki["pending"] = False
-            raise KeyboardInterrupt
-        return original_result(self, timeout)
+        # Raise once while the worker is mid-flight (gate still closed).
+        if not raise_once["armed"]:
+            return original_result(self, timeout)
+        if not started.is_set():
+            return original_result(self, timeout)
+        if gate.is_set():
+            return original_result(self, timeout)
+        raise_once["armed"] = False
+        raise KeyboardInterrupt
 
+    monkeypatch.setattr(sync.profile, "process_single_folder", fake_process)
     monkeypatch.setattr(concurrent.futures.Future, "result", result_with_ki)
 
     caught: list[BaseException] = []
