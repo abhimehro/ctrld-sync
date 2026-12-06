@@ -505,36 +505,31 @@ def test_process_folders_serial_one_at_a_time(monkeypatch):
 def test_process_folders_keyboard_interrupt_drains_inflight(monkeypatch):
     """Ctrl+C during wait drains the current folder and skips the rest."""
     order: list[str] = []
-    release_first = threading.Event()
-    first_started = threading.Event()
+    gate = threading.Event()
+    started = threading.Event()
 
     def fake_process(ctx, folder_data, intent=None):
         name = folder_data["group"]["group"]
         order.append(f"start:{name}")
-        if name == "A":
-            first_started.set()
-            assert release_first.wait(timeout=2)
+        started.set()
+        assert gate.wait(timeout=2)
         order.append(f"done:{name}")
         return True
 
     monkeypatch.setattr(sync.profile, "process_single_folder", fake_process)
 
-    interrupt_once = {"armed": True}
+    raise_ki = {"pending": True}
     original_result = concurrent.futures.Future.result
 
     def result_with_ki(self, timeout=None):  # noqa: ANN001
-        if (
-            interrupt_once["armed"]
-            and first_started.is_set()
-            and not release_first.is_set()
-        ):
-            interrupt_once["armed"] = False
+        if raise_ki["pending"] and started.is_set() and not gate.is_set():
+            raise_ki["pending"] = False
             raise KeyboardInterrupt
         return original_result(self, timeout)
 
     monkeypatch.setattr(concurrent.futures.Future, "result", result_with_ki)
 
-    result_box: list[BaseException | None] = []
+    caught: list[BaseException] = []
 
     def target() -> None:
         try:
@@ -542,18 +537,15 @@ def test_process_folders_keyboard_interrupt_drains_inflight(monkeypatch):
                 _poll_context(),
                 [_folder_data("A"), _folder_data("B")],
             )
-            result_box.append(None)
-        except BaseException as exc:  # noqa: BLE001 — capture KI for assertions
-            result_box.append(exc)
+        except KeyboardInterrupt as exc:
+            caught.append(exc)
 
     worker = threading.Thread(target=target)
     worker.start()
-    assert first_started.wait(timeout=2)
-    time.sleep(0.05)  # let the patched result raise KI once
-    release_first.set()
+    assert started.wait(timeout=2)
+    time.sleep(0.05)
+    gate.set()
     worker.join(timeout=5)
 
-    assert len(result_box) == 1
-    assert isinstance(result_box[0], KeyboardInterrupt)
+    assert len(caught) == 1
     assert order == ["start:A", "done:A"]
-    assert "start:B" not in order

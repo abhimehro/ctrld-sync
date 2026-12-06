@@ -446,6 +446,21 @@ def process_single_folder(
 _process_single_folder = process_single_folder
 
 
+def _await_folder_future(
+    future: concurrent.futures.Future[bool],
+    folder_name: str,
+) -> bool:
+    """Wait for one folder future; log known apply errors as soft failures."""
+    try:
+        return bool(future.result())
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError) as e:
+        sync.log.error(
+            f"Failed to process folder '{sanitize_for_log(folder_name)}': "
+            f"{sanitize_for_log(e)}"
+        )
+        return False
+
+
 def _process_folders(
     ctx: SyncContext,
     folder_data_list: list[FolderData],
@@ -467,19 +482,13 @@ def _process_folders(
                 process_single_folder, ctx, folder_data, intent
             )
             try:
-                ok = future.result()
+                ok = _await_folder_future(future, folder_name)
             except KeyboardInterrupt:
                 # Drain the in-flight folder, then stop before the next one.
-                ok = future.result()
+                ok = bool(future.result())
                 if ok:
                     success_count += 1
                 raise
-            except (OSError, RuntimeError, TypeError, ValueError, KeyError) as e:
-                sync.log.error(
-                    f"Failed to process folder '{sanitize_for_log(folder_name)}': "
-                    f"{sanitize_for_log(e)}"
-                )
-                continue
             if ok:
                 success_count += 1
 
