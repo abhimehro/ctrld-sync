@@ -25,8 +25,26 @@ See [CHANGELOG.md](CHANGELOG.md) for a full list of changes between versions.
 ## What it does
 
 1. Downloads the current JSON block-lists.
-2. Deletes any existing folders with the same names.
-3. Re-creates the folders and pushes all rules in batches.
+2. Writes a local recovery snapshot of the planned folders (before any deletes).
+3. Deletes any existing folders with the same names.
+4. Re-creates the folders and pushes all rules in batches.
+5. If the recreate/apply phase fails (or a prior run was interrupted), restores
+   missing folders from the recovery snapshot so the remote profile is not left
+   in an unrecoverable incomplete state.
+
+### Recovery storage
+
+Snapshots live under the process cache directory (`get_cache_dir()`), typically
+`~/.cache/ctrld-sync` on Linux or `$XDG_CACHE_HOME/ctrld-sync` when set.
+
+Cross-run recovery only works if that directory survives interruption:
+
+- **Docker Compose:** mounts `./cache` at `/app/.cache` and sets
+  `XDG_CACHE_HOME=/app/.cache` so `appuser` writes recovery files on the volume.
+- **GitHub Actions `sync.yml`:** sets `XDG_CACHE_HOME` to the workspace `.cache`
+  path and restores/saves `.cache/ctrld-sync` between scheduled runs.
+- **Local/systemd:** keep the same `XDG_CACHE_HOME` (or home cache) across
+  invocations; clearing the cache discards pending recovery journals.
 
 ## Quick start
 

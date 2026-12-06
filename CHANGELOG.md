@@ -94,6 +94,7 @@
 - Daily QA & Agentic Review — 2026-09-06 [\#1242](https://github.com/abhimehro/ctrld-sync/issues/1242)
 - \[repo-automation\] Weekly Retrospective - 2026-09-06 [\#1241](https://github.com/abhimehro/ctrld-sync/issues/1241)
 - Daily QA & Agentic Review — 2026-09-03 [\#1234](https://github.com/abhimehro/ctrld-sync/issues/1234)
+- \[repo-health\] summary.yml still failing: GitHub Models 410 retirement brownout [\#1233](https://github.com/abhimehro/ctrld-sync/issues/1233)
 - Daily QA & Agentic Review — 2026-09-01 [\#1231](https://github.com/abhimehro/ctrld-sync/issues/1231)
 - \[repo-health\] P0: Stop runaway Sentinel path-traversal PR loop \(~30 duplicate PRs\) and land one canonical fix [\#1230](https://github.com/abhimehro/ctrld-sync/issues/1230)
 - \[repo-health\] Phase C: Refactor sync.py functions [\#1229](https://github.com/abhimehro/ctrld-sync/issues/1229)
@@ -180,10 +181,14 @@
 
 **Merged pull requests:**
 
+- fix\(sync\): restore missing folders despite pending deletes [\#1454](https://github.com/abhimehro/ctrld-sync/pull/1454) ([abhimehro](https://github.com/abhimehro))
+- feat\(sync\): recover incomplete Control D sync after delete/recreate [\#1453](https://github.com/abhimehro/ctrld-sync/pull/1453) ([abhimehro](https://github.com/abhimehro))
+- chore\(ci\): remove pull\_request/issues triggers from copilot-setup-steps.yml [\#1437](https://github.com/abhimehro/ctrld-sync/pull/1437) ([abhimehro](https://github.com/abhimehro))
 - chore\(qa\): simplify temp plan file cleanup and drop redundant profile count calculation [\#1435](https://github.com/abhimehro/ctrld-sync/pull/1435) ([abhimehro](https://github.com/abhimehro))
 - chore\(deps\): bump types-pyyaml from 6.0.12.20260906 to 6.0.12.20261111 [\#1418](https://github.com/abhimehro/ctrld-sync/pull/1418) ([dependabot[bot]](https://github.com/apps/dependabot))
 - chore\(deps\): bump ruff from 0.17.3 to 0.17.4 [\#1417](https://github.com/abhimehro/ctrld-sync/pull/1417) ([dependabot[bot]](https://github.com/apps/dependabot))
 - ⚡bolt: eliminate redundant truthiness check in is\_valid\_rule [\#1415](https://github.com/abhimehro/ctrld-sync/pull/1415) ([abhimehro](https://github.com/abhimehro))
+- chore\(repo-health\): align ruff hook pins to 0.17.3 [\#1412](https://github.com/abhimehro/ctrld-sync/pull/1412) ([cursor[bot]](https://github.com/apps/cursor))
 - 🧹 refactor\(api\_client\): simplify rate limit header parsing logic [\#1408](https://github.com/abhimehro/ctrld-sync/pull/1408) ([abhimehro](https://github.com/abhimehro))
 - chore\(deps\): bump pytest-benchmark from 5.3.0 to 5.3.1 [\#1397](https://github.com/abhimehro/ctrld-sync/pull/1397) ([dependabot[bot]](https://github.com/apps/dependabot))
 - chore\(ruff\): enforce import sorting after Trunk isort removal [\#1395](https://github.com/abhimehro/ctrld-sync/pull/1395) ([abhimehro](https://github.com/abhimehro))
