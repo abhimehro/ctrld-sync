@@ -198,6 +198,7 @@
 - chore: nightly audit — container dev setup cache mount and devcontainer sync [\#1411](https://github.com/abhimehro/ctrld-sync/pull/1411) ([abhimehro](https://github.com/abhimehro))
 - chore: nightly audit, remove unreferenced tooling config [\#1409](https://github.com/abhimehro/ctrld-sync/pull/1409) ([abhimehro](https://github.com/abhimehro))
 - 🧹 refactor\(api\_client\): simplify rate limit header parsing logic [\#1408](https://github.com/abhimehro/ctrld-sync/pull/1408) ([abhimehro](https://github.com/abhimehro))
+- refactor\(sync\): process folders serially without a one-worker pool [\#1401](https://github.com/abhimehro/ctrld-sync/pull/1401) ([abhimehro](https://github.com/abhimehro))
 - chore\(deps\): bump pytest-benchmark from 5.3.0 to 5.3.1 [\#1397](https://github.com/abhimehro/ctrld-sync/pull/1397) ([dependabot[bot]](https://github.com/apps/dependabot))
 - chore\(ruff\): enforce import sorting after Trunk isort removal [\#1395](https://github.com/abhimehro/ctrld-sync/pull/1395) ([abhimehro](https://github.com/abhimehro))
 - docs: lint with the locked ruff via uv run [\#1391](https://github.com/abhimehro/ctrld-sync/pull/1391) ([cursor[bot]](https://github.com/apps/cursor))
