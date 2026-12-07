@@ -63,7 +63,7 @@ MAX_RETRY_DELAY = 60.0  # Maximum retry delay in seconds (caps exponential growt
 
 # SECURITY: Pin Control D API outbound requests to the official API host only
 # (ABHI-1481 / CWE-918). Blocklist fetches use a separate domain allowlist in
-# main.py; do not broaden this set without a security review.
+# validation.py / config allowlists; do not broaden this set without a security review.
 ALLOWED_API_HOSTS: frozenset[str] = frozenset({"api.controld.com"})
 # Fast-path prefix used by _assert_api_url (trailing slash prevents
 # https://api.controld.com.evil.com/ bypasses). Avoids httpx.URL parsing on
