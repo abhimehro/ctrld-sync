@@ -29,7 +29,6 @@ from validation import sanitize_for_log
 log = logging.getLogger("sync")
 
 SNAPSHOT_VERSION = 1
-_DELETION_PROPAGATION_SECONDS = 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -316,9 +315,7 @@ def _list_folders_or_fail(
     ctx: SyncContext, callbacks: RecoveryCallbacks
 ) -> dict[str, str] | None:
     if callbacks.list_folders is None:
-        raise TypeError(
-            "callbacks.list_folders is required when existing_folders is omitted"
-        )
+        raise TypeError("callbacks.list_folders is required for recovery")
     listed = callbacks.list_folders(ctx.client, ctx.profile_id)
     if listed is None:
         log.error(
@@ -347,8 +344,6 @@ def _wait_out_pending_deletes(
     )
     if callbacks.wait_for_propagation is not None:
         callbacks.wait_for_propagation()
-    else:
-        time.sleep(_DELETION_PROPAGATION_SECONDS)
 
     refreshed = _list_folders_or_fail(ctx, callbacks)
     if refreshed is None:
@@ -373,7 +368,6 @@ def recover_missing_folders(
     ctx: SyncContext,
     snapshot: RecoverySnapshot,
     callbacks: RecoveryCallbacks,
-    existing_folders: dict[str, str] | None = None,
 ) -> tuple[int, int]:
     """Recreate planned folders that are missing remotely.
 
@@ -385,10 +379,9 @@ def recover_missing_folders(
     Recorded deletes that still list under their old IDs are treated as present
     (no restore for those names); other missing planned folders are restored.
     """
+    existing_folders = _list_folders_or_fail(ctx, callbacks)
     if existing_folders is None:
-        existing_folders = _list_folders_or_fail(ctx, callbacks)
-        if existing_folders is None:
-            return 0, -1
+        return 0, -1
 
     existing_folders = _wait_out_pending_deletes(
         ctx, snapshot, callbacks, existing_folders
