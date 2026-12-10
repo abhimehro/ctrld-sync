@@ -357,6 +357,63 @@ class TestGhGet:
         assert "Got 304 but no cached data" in caplog.text  # nosec B101
         assert patched_stream.call_count == 2  # nosec B101
 
+    def test_304_retry_warms_memory_cache(self):
+        """The 304-without-data retry publishes its result to the memory cache."""
+        url = "https://example.com/304-retry-warm.json"
+        cache._disk_cache[url] = {
+            "etag": "abc123",
+            "last_modified": None,
+            "fetched_at": 0.0,
+            "last_validated": 0.0,
+        }
+        data = {"group": {"group": "Test"}}
+        responses = [
+            _make_stream_response(status_code=304, headers={}),
+            _make_stream_response(status_code=200, body=_make_json_body(data)),
+        ]
+
+        with patch.object(
+            gh_client._gh, "stream", side_effect=responses
+        ) as patched_stream:
+            result = gh_client._gh_get(url)
+            # Warmed by the retry itself, not by a later disk-cache promotion.
+            assert gh_client._cache.get(url) is result  # nosec B101
+            hits_before = cache._cache_stats["hits"]
+            again = gh_client._gh_get(url)
+
+        assert result == data  # nosec B101
+        assert again is result  # nosec B101
+        assert cache._cache_stats["hits"] == hits_before + 1  # nosec B101
+        assert patched_stream.call_count == 2  # nosec B101
+
+    def test_304_retry_defers_to_concurrently_cached_value(self):
+        """The 304 retry goes through double-checked locking like a normal 200."""
+        url = "https://example.com/304-retry-race.json"
+        cache._disk_cache[url] = {
+            "etag": "abc123",
+            "last_modified": None,
+            "fetched_at": 0.0,
+            "last_validated": 0.0,
+        }
+        winner = {"group": {"group": "Winner"}}
+        resp_304 = _make_stream_response(status_code=304, headers={})
+        resp_200 = _make_stream_response(
+            status_code=200, body=_make_json_body({"group": {"group": "Late"}})
+        )
+
+        def mock_stream(method, stream_url, headers=None):
+            if headers:
+                return resp_304
+            # Another thread caches the URL while the retry is in flight.
+            gh_client._cache[url] = winner
+            return resp_200
+
+        with patch.object(gh_client._gh, "stream", side_effect=mock_stream):
+            result = gh_client._gh_get(url)
+
+        assert result is winner  # nosec B101
+        assert gh_client._cache[url] is winner  # nosec B101
+
     def test_http_status_error_is_sanitized_and_suppresses_cause(self, monkeypatch):
         url = "https://example.com/secret.json?token=TOPSECRET"
         err = _make_http_status_error(404, "404 Not Found: token=TOPSECRET")
