@@ -70,10 +70,10 @@ DEFAULT_FOLDER_URLS = [
 BATCH_SIZE = 500
 BATCH_KEYS = [f"hostnames[{i}]" for i in range(BATCH_SIZE)]
 
-FOLDER_CREATION_DELAY = 5  # <--- CHANGED: Increased from 2 to 5 for patience
+FOLDER_CREATION_DELAY = 5
 
 _STATUS_HINTS: dict[int, str] = {
-    **_4XX_HINTS,  # single source of truth for 401, 403, 404
+    **_4XX_HINTS,
     429: "Rate limited — the sync will retry automatically with backoff.",
     500: _SERVER_ERROR_HINT,
 }
