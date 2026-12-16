@@ -108,10 +108,10 @@ Run end-to-end sync with cache instrumentation:
 ```bash
 # Cold start (no cache)
 rm -rf ~/.cache/ctrld-sync
-time python main.py --profile YOUR_PROFILE
+time uv run python main.py --profile YOUR_PROFILE
 
 # Warm cache (should be faster)
-time python main.py --profile YOUR_PROFILE
+time uv run python main.py --profile YOUR_PROFILE
 ```
 
 **Measurement targets:**

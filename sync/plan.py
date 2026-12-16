@@ -87,8 +87,6 @@ def _fetch_all_folder_data(folder_urls: Sequence[str]) -> list[FolderData] | Non
     """Fetches folder data for all URLs in parallel."""
     folder_data_list: list[FolderData] = []
 
-    # OPTIMIZATION: Move validation inside the thread pool to parallelize DNS lookups.
-    # Previously, sequential validation blocked the main thread.
     def _fetch_if_valid(url: str):
         if sync.validate_folder_url(url):
             # fetch_folder_data performs schema validation even when _gh_get serves
