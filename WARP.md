@@ -23,8 +23,8 @@ For each profile it:
 Use `uv` for local dependency management (Python 3.13+ is required).
 
 ```bash
-# Install dependencies (local dev)
-uv sync --all-extras
+# Install dependencies (local dev; dev group installs via default-groups)
+uv sync
 
 # Dry-run against default blocklists (no TOKEN required)
 uv run python main.py --dry-run
@@ -271,8 +271,8 @@ GitHub Actions workflow: `.github/workflows/sync.yml`
   - Manual run via `workflow_dispatch`.
 - Job:
   - Checks out the repo and sets up uv + Python 3.13.
-  - Installs dependencies with `uv sync --all-extras` (from `pyproject.toml` /
-    `uv.lock`).
+  - Installs dependencies with `uv sync --all-extras` (equivalent to `uv sync`
+    for this repo; see `pyproject.toml` / `uv.lock`).
   - Runs `uv run python main.py` with:
     - `TOKEN` – Provided via `secrets.TOKEN`.
     - `PROFILE` – Provided via `secrets.PROFILE` (can be a comma-separated list

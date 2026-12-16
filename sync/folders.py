@@ -270,19 +270,16 @@ def create_folder(ctx: SyncContext, name: str, action: RuleAction) -> str | None
     """
     sync.log.info(f"Creating folder {sanitize_for_log(name)}")
     try:
-        # 1. Send the Create Request
         response = sync._api_post(
             ctx.client,
             f"{config.API_BASE}/{ctx.profile_id}/groups",
             data={"name": name, "do": action.do, "status": action.status},
         )
 
-        # OPTIMIZATION: Try to grab ID directly from response to avoid the wait loop
         pk = _extract_folder_id_from_response(response, name)
         if pk:
             return pk
 
-        # 2. Fallback: Poll for the new folder (The Robust Retry Logic)
         return _poll_for_folder_id(ctx, name)
 
     except (httpx.HTTPError, KeyError) as e:
