@@ -417,3 +417,30 @@ def test_validate_config_allowed_blocklist_domains(allowed_blocklist_domains, ex
         with pytest.raises(ValueError) as exc:
             main._validate_config(cfg)
         assert str(exc.value) == expected
+
+
+def test_load_config_yaml_merge_sequence_keeps_first_mapping_precedence(tmp_path):
+    """Earlier mappings in a YAML merge sequence win conflicting keys.
+
+    In `<<: [*preferred, *fallback]` the first mapping takes precedence. PyYAML
+    6.0.4 reverses this (later mappings overwrite earlier ones), which would
+    silently sync a fallback blocklist URL instead of the preferred one.
+    Guards dependency bumps such as ctrld-sync#1450.
+    """
+    p = tmp_path / "merge-config.yaml"
+    p.write_text(
+        "presets:\n"
+        "  preferred: &preferred\n"
+        "    url: https://example.com/preferred.json\n"
+        "  fallback: &fallback\n"
+        "    url: https://example.com/fallback.json\n"
+        "    name: Fallback name\n"
+        "folders:\n"
+        "  - <<: [*preferred, *fallback]\n",
+        encoding="utf-8",
+    )
+    cfg = main.load_config(config_path=str(p))
+    folder = cfg["folders"][0]
+    assert folder["url"] == "https://example.com/preferred.json"
+    # Keys present only in the later mapping are still merged in.
+    assert folder["name"] == "Fallback name"
