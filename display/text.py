@@ -21,7 +21,6 @@ def _display_len(s: str) -> int:
     if s.isascii() and "\x1b" not in s:
         return len(s)
     stripped = _ANSI_ESCAPE_PATTERN.sub("", s)
-    # OPTIMIZATION: C-speed list comprehension avoids Python loop overhead
     return len(stripped) + len(
         [
             1
