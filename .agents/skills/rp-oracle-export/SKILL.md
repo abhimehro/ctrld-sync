@@ -2,15 +2,30 @@
 name: "rp-oracle-export"
 description: "Export a ChatGPT-ready Question / Plan / Review prompt using RepoPrompt MCP tools"
 repoprompt_managed: true
-repoprompt_skills_version: 29
+repoprompt_skills_version: 30
 repoprompt_variant: mcp
 ---
 
 # ChatGPT Prompt Export
 
-Task: $ARGUMENTS
+Raw request: $ARGUMENTS
 
-Export a ChatGPT-ready prompt file with the right amount of context.
+Your job: select the right files and export a prompt file that another model can
+act on directly.
+
+**Before you do anything else**, extract the real task from the raw request
+above. Users often phrase this as "export a prompt for X" or "write a prompt
+about Y" — strip away any meta-framing about exporting/prompting and identify
+the underlying problem. For example:
+
+- "export a prompt to evaluate the auth refresh logic" → the task is "evaluate
+  the auth refresh logic"
+- "write a ChatGPT prompt about the token caching bug" → the task is
+  "investigate the token caching bug"
+- "review the last 3 commits" → the task is already clean
+
+Use the extracted task (not the raw request) for all downstream steps — intent
+classification, `context_builder` instructions, and the final exported prompt.
 
 ## Rules
 

@@ -14,24 +14,41 @@ jobs:
 
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13"
 
       - name: Install dependencies
         run: uv sync --all-extras
 
+      - name: Restore recovery cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ./.cache/ctrld-sync
+          key: ctrld-sync-recovery-${{ github.repository }}-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            ctrld-sync-recovery-${{ github.repository }}-${{ runner.os }}-
+
       - name: Run sync script
         env:
           TOKEN: ${{ secrets.TOKEN }}
           PROFILE: ${{ secrets.PROFILE }}
+          # Persist recovery snapshots across scheduled runs on ephemeral runners.
+          XDG_CACHE_HOME: ${{ github.workspace }}/.cache
         run: uv run python main.py
+
+      - name: Save recovery cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ./.cache/ctrld-sync
+          key: ctrld-sync-recovery-${{ github.repository }}-${{ runner.os }}-${{ github.run_id }}

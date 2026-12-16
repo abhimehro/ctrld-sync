@@ -36,6 +36,25 @@ class TestAPITracking(unittest.TestCase):
         self.assertIsInstance(main._api_stats["blocklist_fetches"], int)
 
     @patch("main.httpx.Client")
+    def test_verify_access_increments_counter(self, mock_client_class):
+        """verify_access_and_get_folders uses _api_get and counts the access check."""
+        import main
+
+        initial_count = main._api_stats["control_d_api_calls"]
+        mock_client = MagicMock()
+        mock_response = MagicMock()
+        mock_response.json.return_value = {
+            "body": {"groups": [{"group": "Folder A", "PK": "id_a"}]}
+        }
+        mock_response.raise_for_status = MagicMock()
+        mock_client.get.return_value = mock_response
+
+        result = main.verify_access_and_get_folders(mock_client, "profile123")
+
+        self.assertEqual(result, {"Folder A": "id_a"})
+        self.assertEqual(main._api_stats["control_d_api_calls"], initial_count + 1)
+
+    @patch("main.httpx.Client")
     def test_api_get_increments_counter(self, mock_client_class):
         """Test that _api_get increments the API call counter"""
         import main

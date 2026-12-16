@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import concurrent.futures
+import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -112,7 +114,7 @@ def test_extract_non_string_group_propagates():
 )
 def test_poll_malformed_response_is_retryable(monkeypatch, payload, warns, caplog):
     responses = [_Response(payload)] * (api_client.MAX_RETRIES + 1)
-    monkeypatch.setattr(sync, "_api_get", lambda *args: responses.pop(0))
+    monkeypatch.setattr(sync.folders, "_api_get", lambda *args: responses.pop(0))
     waits: list[tuple[int, str]] = []
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: waits.append(args))
 
@@ -130,7 +132,7 @@ def test_poll_malformed_response_is_retryable(monkeypatch, payload, warns, caplo
 
 def test_poll_finds_folder_on_first_attempt(monkeypatch, caplog):
     monkeypatch.setattr(
-        sync,
+        sync.folders,
         "_api_get",
         lambda *args: _Response(
             {"body": {"groups": [{"group": "Folder", "PK": "id"}]}}
@@ -152,7 +154,7 @@ def test_poll_finds_folder_after_misses(monkeypatch):
         _Response({"body": {"groups": []}}),
         _Response({"body": {"groups": [{"group": "Folder", "PK": "id"}]}}),
     ]
-    monkeypatch.setattr(sync, "_api_get", lambda *args: responses.pop(0))
+    monkeypatch.setattr(sync.folders, "_api_get", lambda *args: responses.pop(0))
     waits: list[tuple[int, str]] = []
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: waits.append(args))
 
@@ -175,7 +177,7 @@ def test_poll_retry_exhaustion_has_exact_calls_waits_and_final_error(
         get_calls.append(1)
         return responses.pop(0)
 
-    monkeypatch.setattr(sync, "_api_get", side_effect)
+    monkeypatch.setattr(sync.folders, "_api_get", side_effect)
     waits: list[tuple[int, str]] = []
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: waits.append(args))
 
@@ -200,7 +202,7 @@ def test_poll_fetch_exception_then_success_logs_zero_based_attempt(monkeypatch, 
         _Response(error=ValueError("bad response")),
         _Response({"body": {"groups": [{"group": "Folder", "PK": "id"}]}}),
     ]
-    monkeypatch.setattr(sync, "_api_get", lambda *args: responses.pop(0))
+    monkeypatch.setattr(sync.folders, "_api_get", lambda *args: responses.pop(0))
     waits: list[tuple[int, str]] = []
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: waits.append(args))
 
@@ -222,7 +224,7 @@ def test_poll_non_string_group_is_swallowed_and_warned(monkeypatch, caplog):
         _Response({"body": {"groups": [{"group": 42}]}}),
         _Response({"body": {"groups": [{"group": "Folder", "PK": "id"}]}}),
     ]
-    monkeypatch.setattr(sync, "_api_get", lambda *args: responses.pop(0))
+    monkeypatch.setattr(sync.folders, "_api_get", lambda *args: responses.pop(0))
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: None)
 
     with caplog.at_level("WARNING", logger=sync.log.name):
@@ -237,7 +239,7 @@ def test_poll_matching_group_without_pk_continues(monkeypatch):
         _Response({"body": {"groups": [{"group": "Folder"}]}}),
         _Response({"body": {"groups": [{"group": "Folder", "PK": "id"}]}}),
     ]
-    monkeypatch.setattr(sync, "_api_get", lambda *args: responses.pop(0))
+    monkeypatch.setattr(sync.folders, "_api_get", lambda *args: responses.pop(0))
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: None)
 
     assert sync._poll_for_folder_id(_poll_context(), "Folder") == "id"
@@ -245,7 +247,7 @@ def test_poll_matching_group_without_pk_continues(monkeypatch):
 
 def test_poll_invalid_pk_returns_without_wait_or_final_error(monkeypatch, caplog):
     monkeypatch.setattr(
-        sync,
+        sync.folders,
         "_api_get",
         lambda *args: _Response(
             {"body": {"groups": [{"group": "Folder", "PK": "../invalid"}]}}
@@ -266,7 +268,7 @@ def test_poll_invalid_pk_returns_without_wait_or_final_error(monkeypatch, caplog
 
 def test_poll_stops_on_first_invalid_duplicate_before_valid(monkeypatch, caplog):
     monkeypatch.setattr(
-        sync,
+        sync.folders,
         "_api_get",
         lambda *args: _Response(
             {
@@ -296,7 +298,7 @@ def test_prepare_access_failure_submits_nothing(monkeypatch):
         _preparation(executor, False), [_folder_data("Folder")]
     )
 
-    assert result == (None, set())
+    assert result is None
     assert executor.submissions == []
 
 
@@ -323,7 +325,11 @@ def test_prepare_no_delete_scans_all_folders_without_wait_or_deletes(monkeypatch
         _preparation(executor, True), [_folder_data("Replace")]
     )
 
-    assert result == (existing, {"rule"})
+    assert result is not None
+    assert result.existing_folders == existing
+    assert result.existing_rules == {"rule"}
+    assert result.deleted_folders == []
+    assert result.deletion_occurred is False
     assert scanned == [existing]
     assert waits == []
 
@@ -332,6 +338,7 @@ def test_prepare_removes_replacements_from_scan_before_failed_deletion(monkeypat
     executor = _ImmediateExecutor()
     existing = {"Replace": "replace-id", "Keep": "keep-id"}
     scanned: list[dict[str, str]] = []
+    snapshots: list[object] = []
     monkeypatch.setattr(sync, "verify_access_and_get_folders", lambda *args: existing)
 
     def side_effect(client, profile, folders):
@@ -345,13 +352,20 @@ def test_prepare_removes_replacements_from_scan_before_failed_deletion(monkeypat
     )
     monkeypatch.setattr(sync, "delete_folder", lambda *args: False)
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: None)
+    monkeypatch.setattr(
+        sync.profile, "write_snapshot", lambda snap: snapshots.append(snap)
+    )
 
     result = sync._prepare_folders_and_rules(
         _preparation(executor, False), [_folder_data("Replace")]
     )
 
     assert scanned == [{"Keep": "keep-id"}]
-    assert result[0] == existing
+    assert result is not None
+    assert result.existing_folders == existing
+    assert result.deleted_folders == [("Replace", "replace-id")]
+    assert result.deletion_occurred is False
+    assert len(snapshots) == 1
 
 
 @pytest.mark.parametrize(
@@ -368,6 +382,7 @@ def test_prepare_deletion_outcomes(monkeypatch, outcomes, expected_folders, wait
     existing = {"A": "a-id", "B": "b-id"}
     monkeypatch.setattr(sync, "verify_access_and_get_folders", lambda *args: existing)
     monkeypatch.setattr(sync, "get_all_existing_rules", lambda *args: set())
+    monkeypatch.setattr(sync.profile, "write_snapshot", lambda _snap: None)
 
     def delete(_client, _profile, name, _folder_id):
         if outcomes[name] == "raise":
@@ -383,7 +398,9 @@ def test_prepare_deletion_outcomes(monkeypatch, outcomes, expected_folders, wait
         [_folder_data("A"), _folder_data("B")],
     )
 
-    assert result[0] == expected_folders
+    assert result is not None
+    assert result.existing_folders == expected_folders
+    assert result.deleted_folders == [("A", "a-id"), ("B", "b-id")]
     assert len(waits_seen) == waits
     if waits:
         assert waits_seen == [(60, "Waiting for deletions to propagate")]
@@ -397,10 +414,15 @@ def test_prepare_rules_future_success(monkeypatch):
     monkeypatch.setattr(sync, "get_all_existing_rules", lambda *args: {"rule"})
     monkeypatch.setattr(sync, "delete_folder", lambda *args: True)
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: None)
+    monkeypatch.setattr(sync.profile, "write_snapshot", lambda _snap: None)
 
-    assert sync._prepare_folders_and_rules(
+    result = sync._prepare_folders_and_rules(
         _preparation(executor, False), [_folder_data("Folder")]
-    ) == ({}, {"rule"})
+    )
+    assert result is not None
+    assert result.existing_folders == {}
+    assert result.existing_rules == {"rule"}
+    assert result.deletion_occurred is True
 
 
 def test_prepare_rules_future_failure_returns_empty_set(monkeypatch, caplog):
@@ -419,7 +441,9 @@ def test_prepare_rules_future_failure_returns_empty_set(monkeypatch, caplog):
             _preparation(executor, True), [_folder_data("Folder")]
         )
 
-    assert result == ({"Folder": "id"}, set())
+    assert result is not None
+    assert result.existing_folders == {"Folder": "id"}
+    assert result.existing_rules == set()
     assert "Failed to fetch existing rules in background: rules failed" in caplog.text
 
 
@@ -427,6 +451,7 @@ def test_prepare_submits_rules_before_delete_and_preserves_duplicate_targets(
     monkeypatch,
 ):
     executor = _ImmediateExecutor()
+    snapshots: list[object] = []
 
     def verify(*args):
         return {"Folder": "id"}
@@ -444,6 +469,9 @@ def test_prepare_submits_rules_before_delete_and_preserves_duplicate_targets(
 
     monkeypatch.setattr(sync, "delete_folder", delete)
     monkeypatch.setattr(sync, "countdown_timer", lambda *args: None)
+    monkeypatch.setattr(
+        sync.profile, "write_snapshot", lambda snap: snapshots.append(snap)
+    )
 
     sync._prepare_folders_and_rules(
         _preparation(executor, False),
@@ -452,3 +480,75 @@ def test_prepare_submits_rules_before_delete_and_preserves_duplicate_targets(
 
     assert executor.submissions[:3] == ["rules", "delete", "delete"]
     assert delete_calls == ["Folder", "Folder"]
+    assert len(snapshots) == 1
+
+
+def test_process_folders_serial_one_at_a_time(monkeypatch):
+    """Folders are submitted one-by-one in order."""
+    order: list[str] = []
+
+    def fake_process(ctx, folder_data, intent=None):
+        order.append(folder_data["group"]["group"])
+        return True
+
+    monkeypatch.setattr(sync.profile, "process_single_folder", fake_process)
+
+    count = sync.profile._process_folders(
+        _poll_context(),
+        [_folder_data("A"), _folder_data("B"), _folder_data("C")],
+    )
+
+    assert count == 3
+    assert order == ["A", "B", "C"]
+
+
+def test_process_folders_keyboard_interrupt_drains_inflight(monkeypatch):
+    """Ctrl+C during wait drains the current folder and skips the rest."""
+    order: list[str] = []
+    gate = threading.Event()
+    started = threading.Event()
+    raise_once = {"armed": True}
+    original_result = concurrent.futures.Future.result
+
+    def fake_process(ctx, folder_data, intent=None):
+        name = folder_data["group"]["group"]
+        order.append(f"start:{name}")
+        started.set()
+        assert gate.wait(timeout=2)
+        order.append(f"done:{name}")
+        return True
+
+    def result_with_ki(self, timeout=None):  # noqa: ANN001
+        # Raise once while the worker is mid-flight (gate still closed).
+        if not raise_once["armed"]:
+            return original_result(self, timeout)
+        if not started.is_set():
+            return original_result(self, timeout)
+        if gate.is_set():
+            return original_result(self, timeout)
+        raise_once["armed"] = False
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sync.profile, "process_single_folder", fake_process)
+    monkeypatch.setattr(concurrent.futures.Future, "result", result_with_ki)
+
+    caught: list[BaseException] = []
+
+    def target() -> None:
+        try:
+            sync.profile._process_folders(
+                _poll_context(),
+                [_folder_data("A"), _folder_data("B")],
+            )
+        except KeyboardInterrupt as exc:
+            caught.append(exc)
+
+    worker = threading.Thread(target=target)
+    worker.start()
+    assert started.wait(timeout=2)
+    time.sleep(0.05)
+    gate.set()
+    worker.join(timeout=5)
+
+    assert len(caught) == 1
+    assert order == ["start:A", "done:A"]

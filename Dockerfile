@@ -21,13 +21,17 @@ FROM python:3.13-slim
 
 WORKDIR /app
 
-# Use the venv Python and keep runtime behavior predictable
+# Use the venv Python and keep runtime behavior predictable.
+# XDG_CACHE_HOME points recovery/blocklist cache at the durable /app/.cache mount.
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    XDG_CACHE_HOME=/app/.cache
 
 # Create non-root user for security
-RUN useradd -m -u 1000 appuser
+RUN useradd -m -u 1000 appuser \
+    && mkdir -p /app/.cache \
+    && chown appuser:appuser /app/.cache
 
 # Copy virtual environment and application source
 COPY --from=builder --chown=appuser:appuser /app/.venv /app/.venv

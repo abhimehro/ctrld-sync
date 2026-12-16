@@ -25,8 +25,26 @@ See [CHANGELOG.md](CHANGELOG.md) for a full list of changes between versions.
 ## What it does
 
 1. Downloads the current JSON block-lists.
-2. Deletes any existing folders with the same names.
-3. Re-creates the folders and pushes all rules in batches.
+2. Writes a local recovery snapshot of the planned folders (before any deletes).
+3. Deletes any existing folders with the same names.
+4. Re-creates the folders and pushes all rules in batches.
+5. If the recreate/apply phase fails (or a prior run was interrupted), restores
+   missing folders from the recovery snapshot so the remote profile is not left
+   in an unrecoverable incomplete state.
+
+### Recovery storage
+
+Snapshots live under the process cache directory (`get_cache_dir()`), typically
+`~/.cache/ctrld-sync` on Linux or `$XDG_CACHE_HOME/ctrld-sync` when set.
+
+Cross-run recovery only works if that directory survives interruption:
+
+- **Docker Compose:** mounts `./cache` at `/app/.cache` and sets
+  `XDG_CACHE_HOME=/app/.cache` so `appuser` writes recovery files on the volume.
+- **GitHub Actions `sync.yml`:** sets `XDG_CACHE_HOME` to the workspace `.cache`
+  path and restores/saves `.cache/ctrld-sync` between scheduled runs.
+- **Local/systemd:** keep the same `XDG_CACHE_HOME` (or home cache) across
+  invocations; clearing the cache discards pending recovery journals.
 
 ## Quick start
 
@@ -60,11 +78,13 @@ https://controld.com/dashboard/profiles/741861frakbm/filters
 2. **Install dependencies**
 
    ```bash
-   uv sync --all-extras
+   uv sync
    ```
 
-   All CI workflows (including the main sync job) use `uv sync --all-extras`.
-   This is the recommended method for both local development and CI/production.
+   Dev tools (pytest, ruff, mypy, pre-commit, etc.) install via the `dev`
+   dependency group (`[tool.uv] default-groups = ["dev"]`). CI workflows still
+   run `uv sync --all-extras`, which is equivalent while there are no optional
+   extras.
 
 3. **Configure secrets** Create a `.env` file (or set GitHub secrets) with:
 
@@ -192,7 +212,7 @@ https://controld.com/dashboard/profiles/741861frakbm/filters
 ## Requirements
 
 - Python 3.13+
-- Runtime dependencies (install with `uv sync --all-extras`):
+- Runtime dependencies (install with `uv sync`; dev tools included by default):
   - `httpx` – HTTP client
   - `python-dotenv` – `.env` file support
   - `pyyaml` – YAML configuration file support
@@ -207,8 +227,8 @@ correctness.
 **Basic test execution:**
 
 ```bash
-# Install dev dependencies first
-uv sync --all-extras
+# Install dependencies (dev group is on by default)
+uv sync
 
 # Run all tests (includes root test_main.py)
 uv run pytest tests/ test_main.py -v
@@ -302,7 +322,7 @@ This project uses manual releases via GitHub Releases. To create a new release:
 | Workflow        | File              | Trigger                                                | Purpose                                                                          |
 | --------------- | ----------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------- |
 | **Sync**        | `sync.yml`        | Daily at 02:00 UTC, manual dispatch                    | Main synchronization workflow — runs `main.py` to keep Control D folders in sync |
-| **Test**        | `test.yml`        | Push/PR to `main`                                      | Full pytest suite via `uv sync --all-extras`                                     |
+| **Test**        | `test.yml`        | Push/PR to `main`                                      | Full pytest; CI uses `uv sync --all-extras` (same deps as `uv sync`)             |
 | **Lint**        | `lint.yml`        | Push/PR to `main`                                      | Ruff / style gate                                                                |
 | **Typecheck**   | `typecheck.yml`   | Push/PR to `main`                                      | mypy on Python 3.13                                                              |
 | **Performance** | `performance.yml` | Push to `main`; PRs changing performance-related paths | Performance regression checks                                                    |
@@ -358,7 +378,7 @@ When updating dependencies:
 
 3. **Verify locally**
    ```bash
-   uv sync --all-extras
+   uv sync
    uv run python main.py --help  # Smoke test
    ```
 
@@ -380,6 +400,6 @@ If you suspect cache issues:
 
 3. **Verify dependencies are up to date**:
    ```bash
-   uv sync --all-extras
+   uv sync
    uv run python main.py --help  # Smoke test
    ```
