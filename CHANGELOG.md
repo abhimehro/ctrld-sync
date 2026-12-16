@@ -19,12 +19,14 @@
 - Daily QA & Agentic Review — 2026-12-06 [\#1469](https://github.com/abhimehro/ctrld-sync/issues/1469)
 - \[repo-automation\] Weekly Retrospective - 2026-11-29 [\#1451](https://github.com/abhimehro/ctrld-sync/issues/1451)
 - Daily QA & Agentic Review — 2026-11-15 [\#1421](https://github.com/abhimehro/ctrld-sync/issues/1421)
+- \[repo-automation\] Weekly Retrospective - 2026-11-15 [\#1420](https://github.com/abhimehro/ctrld-sync/issues/1420)
 - Daily QA & Agentic Review — 2026-11-14 [\#1419](https://github.com/abhimehro/ctrld-sync/issues/1419)
 - Daily QA & Agentic Review — 2026-11-13 [\#1416](https://github.com/abhimehro/ctrld-sync/issues/1416)
 - Daily QA & Agentic Review — 2026-11-12 [\#1413](https://github.com/abhimehro/ctrld-sync/issues/1413)
 - Daily QA & Agentic Review — 2026-11-11 [\#1410](https://github.com/abhimehro/ctrld-sync/issues/1410)
 - Daily QA & Agentic Review — 2026-11-10 [\#1402](https://github.com/abhimehro/ctrld-sync/issues/1402)
 - Daily QA & Agentic Review — 2026-11-09 [\#1400](https://github.com/abhimehro/ctrld-sync/issues/1400)
+- \[repo-automation\] Weekly Retrospective - 2026-11-08 [\#1398](https://github.com/abhimehro/ctrld-sync/issues/1398)
 - Daily QA & Agentic Review — 2026-11-05 [\#1392](https://github.com/abhimehro/ctrld-sync/issues/1392)
 - Daily QA & Agentic Review — 2026-11-04 [\#1390](https://github.com/abhimehro/ctrld-sync/issues/1390)
 - Daily QA & Agentic Review — 2026-11-03 [\#1389](https://github.com/abhimehro/ctrld-sync/issues/1389)
@@ -185,6 +187,7 @@
 
 **Merged pull requests:**
 
+- ci: pin github\_changelog\_generator to 1.18.1 and restore CHANGELOG.md [\#1508](https://github.com/abhimehro/ctrld-sync/pull/1508) ([abhimehro](https://github.com/abhimehro))
 - chore: nightly audit — trim narrating comments \(1215\) [\#1488](https://github.com/abhimehro/ctrld-sync/pull/1488) ([abhimehro](https://github.com/abhimehro))
 - docs: nightly audit — stale agent docs and comment noise \(2026-12-06\) [\#1467](https://github.com/abhimehro/ctrld-sync/pull/1467) ([abhimehro](https://github.com/abhimehro))
 - chore\(deps\): bump filelock from 4.2.1 to 4.3.0 in the uv group across 1 directory [\#1458](https://github.com/abhimehro/ctrld-sync/pull/1458) ([dependabot[bot]](https://github.com/apps/dependabot))
