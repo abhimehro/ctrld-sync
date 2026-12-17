@@ -66,7 +66,8 @@ from models import (  # noqa: F401
     SyncProfileOptions,
     SyncResult,
 )
-from sync import create_client, push_rules, sync_profile  # pylint: disable=unused-import
+from sync import create_client, sync_profile
+from sync import push_rules as _push_rules_export
 from validation import (  # noqa: F401
     DEFAULT_ALLOWED_BLOCKLIST_DOMAINS,
     extract_profile_id,
@@ -75,6 +76,8 @@ from validation import (  # noqa: F401
     set_token_for_redaction,
     validate_profile_id,
 )
+
+push_rules = _push_rules_export
 
 # SECURITY: Check .env permissions will be called in main() to avoid side effects at import time
 
