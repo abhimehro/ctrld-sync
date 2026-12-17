@@ -16,7 +16,7 @@ import sync
 import validation
 
 
-def mock_load_dotenv(*args: Any, **kwargs: Any) -> bool:
+def mock_load_dotenv(*_args: Any, **_kwargs: Any) -> bool:
     return True
 
 
@@ -109,7 +109,7 @@ def test_get_all_existing_rules_updates_correctly(monkeypatch):
     monkeypatch.setattr(sync, "list_existing_folders", mock_list_folders)
 
     # Mock _api_get to return different rules for root vs folders
-    def side_effect(client, url):
+    def side_effect(_client, url):
         mock_resp = MagicMock()
         if url.endswith("/rules"):  # Root rules
             mock_resp.json.return_value = {"body": {"rules": [{"PK": "rule_root"}]}}
@@ -570,7 +570,7 @@ def test_get_password(monkeypatch, capsys):
     getpass_mock = MagicMock(side_effect=["", "secret"])
     monkeypatch.setattr("getpass.getpass", getpass_mock)
 
-    def validator(x):
+    def validator(_x):
         return True
 
     result = m.get_password("Password: ", validator, "Error")
