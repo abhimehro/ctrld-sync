@@ -16,14 +16,10 @@ Nothing fancy, just works.
 from __future__ import annotations
 
 import argparse
-import concurrent.futures  # noqa: F401
 import contextlib
-import ipaddress  # noqa: F401
 import json
 import logging
 import os
-import shutil  # noqa: F401
-import socket  # noqa: F401
 import stat
 import sys
 import tempfile
@@ -38,34 +34,11 @@ from dotenv import load_dotenv
 import api_client
 import cache
 import config
-import display  # noqa: F401
-import gh_client  # noqa: F401
-import sync  # noqa: F401
+import display
 import validation
-from api_client import (  # noqa: F401
-    _TIMEOUT_HINT,
-    MAX_RETRIES,
-    _api_delete,
-    _api_get,
-    _api_post,
-    _api_post_form,
-    _api_stats,
-    _rate_limit_info,
-    _rate_limit_lock,
-)
-from cache import (  # noqa: F401
-    _cache_stats,
-    _disk_cache,
-    get_cache_dir,
-    load_disk_cache,
-    save_disk_cache,
-)
+from cache import _disk_cache, get_cache_dir, load_disk_cache, save_disk_cache
 from config import (  # noqa: F401
-    _STATUS_HINTS,
-    BATCH_KEYS,
-    BATCH_SIZE,
     DEFAULT_FOLDER_URLS,
-    DELETE_WORKERS,
     _clean_env_kv,
     _is_valid_positive_int,
     _resolve_folder_urls,
@@ -73,70 +46,31 @@ from config import (  # noqa: F401
     get_default_config,
     load_config,
 )
-from display import (  # noqa: F401
-    EMPTY_INPUT_HINT,
-    INVALID_INPUT_HINT,
+from display import (
     USE_COLORS,
-    Box,
     Colors,
-    JsonFormatter,
     _clear_current_line,
-    _get_progress_bar_width,
     _print_hint,
-    countdown_timer,
     display_statistics,
     get_password,
     get_validated_input,
-    make_col_separator,
     pluralize,
-    print_line,
-    print_plan_details,
-    print_row,
     print_success_message,
     print_summary_table,
-    render_progress_bar,
 )
-from gh_client import (  # noqa: F401
-    _cache,
-    _cache_lock,
-    _gh,
-    _gh_get,
-    fetch_folder_data,
-    warm_up_cache,
-)
-from models import (  # noqa: F401
-    FolderData,
-    PlanEntry,
-    PlanFolderEntry,
-    RuleAction,
-    SyncContext,
-    SyncProfileOptions,
-    SyncResult,
-)
-from sync import (  # noqa: F401
+from gh_client import warm_up_cache
+from models import PlanEntry, RuleAction, SyncContext, SyncProfileOptions, SyncResult  # noqa: F401
+from sync import (
     create_client,
-    create_folder,
-    delete_folder,
-    get_all_existing_rules,
-    list_existing_folders,
-    push_rules,
+    push_rules,  # noqa: F401
     sync_profile,
-    verify_access_and_get_folders,
 )
 from validation import (  # noqa: F401
     DEFAULT_ALLOWED_BLOCKLIST_DOMAINS,
-    _is_safe_ip,
     extract_profile_id,
-    is_valid_folder_name,
-    is_valid_profile_id_format,
     is_valid_rule,
     sanitize_for_log,
-    set_allowed_blocklist_domains,
     set_token_for_redaction,
-    validate_folder_data,
-    validate_folder_id,
-    validate_folder_url,
-    validate_hostname,
     validate_profile_id,
 )
 

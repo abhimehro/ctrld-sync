@@ -15,7 +15,8 @@ from unittest.mock import MagicMock, patch
 import httpx
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import main
+import models
+import sync
 
 
 def _make_http_status_error(status_code: int) -> httpx.HTTPStatusError:
@@ -31,8 +32,8 @@ def _make_http_status_error(status_code: int) -> httpx.HTTPStatusError:
 
 
 def _make_ctx():
-    ctx = main.SyncContext(profile_id="p1", client=MagicMock(), existing_rules=set())
-    action = main.RuleAction(do=1, status=1)
+    ctx = models.SyncContext(profile_id="p1", client=MagicMock(), existing_rules=set())
+    action = models.RuleAction(do=1, status=1)
     return ctx, action
 
 
@@ -46,7 +47,7 @@ def test_transient_400_recovers_with_same_payload_retry():
         patch("sync.log"),
         patch("sync.USE_COLORS", False),
     ):
-        result = main.push_rules(ctx, "folder", "fid", action, ["a.com", "b.com"])
+        result = sync.push_rules(ctx, "folder", "fid", action, ["a.com", "b.com"])
 
     assert result is True
     assert ctx.existing_rules == {"a.com", "b.com"}
@@ -72,7 +73,7 @@ def test_persistent_400_isolates_and_drops_bad_rule():
         patch("sync.log") as mock_log,
         patch("sync.USE_COLORS", False),
     ):
-        result = main.push_rules(ctx, "folder", "fid", action, rules)
+        result = sync.push_rules(ctx, "folder", "fid", action, rules)
 
     assert result is True
     assert ctx.existing_rules == {"a.com", "c.com", "d.com"}
@@ -88,7 +89,7 @@ def test_all_rules_rejected_fails_the_batch():
         patch("sync.log") as mock_log,
         patch("sync.USE_COLORS", False),
     ):
-        result = main.push_rules(ctx, "folder", "fid", action, ["a.com", "b.com"])
+        result = sync.push_rules(ctx, "folder", "fid", action, ["a.com", "b.com"])
 
     assert result is False
     assert ctx.existing_rules == set()
@@ -107,7 +108,7 @@ def test_non_400_error_keeps_existing_failure_behavior():
         patch("sync.log") as mock_log,
         patch("sync.USE_COLORS", False),
     ):
-        result = main.push_rules(ctx, "folder", "fid", action, ["a.com"])
+        result = sync.push_rules(ctx, "folder", "fid", action, ["a.com"])
 
     assert result is False
     assert ctx.existing_rules == set()

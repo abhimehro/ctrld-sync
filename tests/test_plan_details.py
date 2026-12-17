@@ -6,16 +6,17 @@ from unittest.mock import patch
 
 import pytest
 
-from models import PlanRuleGroup
+import display
+from models import PlanEntry, PlanFolderEntry, PlanRuleGroup
 
 # NOTE: Avoid importing `main` at module import time.
 # Some tests delete `sys.modules["main"]` to force a clean import under different env/TTY
 # settings; holding a stale module reference can cause patches to target the wrong module.
 
 
-def _mark_color(monkeypatch, main_module):
+def _mark_color(monkeypatch):
     """Patch display globals to deterministic markers for color output tests."""
-    monkeypatch.setattr(main_module.display, "USE_COLORS", True)
+    monkeypatch.setattr(display, "USE_COLORS", True)
     for attr, value in {
         "HEADER": "<H>",
         "BOLD": "<B>",
@@ -25,14 +26,14 @@ def _mark_color(monkeypatch, main_module):
         "ENDC": "<E>",
         "DIM": "<D>",
     }.items():
-        monkeypatch.setattr(main_module.display.Colors, attr, value)
+        monkeypatch.setattr(display.Colors, attr, value)
 
 
-def _mark_no_color(monkeypatch, main_module):
+def _mark_no_color(monkeypatch):
     """Patch display globals to empty values for no-color output tests."""
-    monkeypatch.setattr(main_module.display, "USE_COLORS", False)
+    monkeypatch.setattr(display, "USE_COLORS", False)
     for attr in ("HEADER", "BOLD", "FAIL", "GREEN", "WARNING", "ENDC", "DIM"):
-        monkeypatch.setattr(main_module.display.Colors, attr, "")
+        monkeypatch.setattr(display.Colors, attr, "")
 
 
 def test_print_plan_details_no_colors(capsys):
@@ -40,12 +41,12 @@ def test_print_plan_details_no_colors(capsys):
     import main as m
 
     with patch.object(m, "USE_COLORS", False):
-        plan_entry = m.PlanEntry(
+        plan_entry = PlanEntry(
             profile="test_profile",
             folders=[
-                m.PlanFolderEntry(name="Folder B", rules=5, action=0),
-                m.PlanFolderEntry(name="Folder A", rules=10, action=1),
-                m.PlanFolderEntry(
+                PlanFolderEntry(name="Folder B", rules=5, action=0),
+                PlanFolderEntry(name="Folder A", rules=10, action=1),
+                PlanFolderEntry(
                     name="Folder C",
                     rules=3,
                     rule_groups=[
@@ -55,7 +56,7 @@ def test_print_plan_details_no_colors(capsys):
                 ),
             ],
         )
-        m.print_plan_details(plan_entry)
+        display.print_plan_details(plan_entry)
 
     captured = capsys.readouterr()
     output = captured.out
@@ -75,8 +76,8 @@ def test_print_plan_details_empty_folders(capsys):
     import main as m
 
     with patch.object(m, "USE_COLORS", False):
-        plan_entry = m.PlanEntry(profile="test_profile", folders=[])
-        m.print_plan_details(plan_entry)
+        plan_entry = PlanEntry(profile="test_profile", folders=[])
+        display.print_plan_details(plan_entry)
 
     captured = capsys.readouterr()
     output = captured.out
@@ -100,11 +101,11 @@ def test_print_plan_details_with_colors(capsys):
 
             m = importlib.reload(m)
 
-            plan_entry = m.PlanEntry(
+            plan_entry = PlanEntry(
                 profile="test_profile",
-                folders=[m.PlanFolderEntry(name="Folder A", rules=10, action=1)],
+                folders=[PlanFolderEntry(name="Folder A", rules=10, action=1)],
             )
-            m.print_plan_details(plan_entry)
+            display.print_plan_details(plan_entry)
 
             captured = capsys.readouterr()
             output = captured.out
@@ -294,14 +295,12 @@ def test_print_plan_details_with_colors(capsys):
 def test_print_plan_details_characterization(monkeypatch, capsys, case):
     """Full-output characterization matrix for edge cases and both color modes."""
     use_colors, plan_entry, expected = case
-    import main as m
-
     if use_colors:
-        _mark_color(monkeypatch, m)
+        _mark_color(monkeypatch)
     else:
-        _mark_no_color(monkeypatch, m)
+        _mark_no_color(monkeypatch)
 
-    m.print_plan_details(plan_entry)
+    display.print_plan_details(plan_entry)
     assert capsys.readouterr().out == expected
 
 

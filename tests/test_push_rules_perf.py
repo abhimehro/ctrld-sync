@@ -5,6 +5,10 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 
+import config
+import models
+import sync
+
 # Add root to path to import main
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -28,7 +32,7 @@ class TestPushRulesPerf(unittest.TestCase):
         self.status = 1
         self.existing_rules = set()
 
-    @patch("main.concurrent.futures.ThreadPoolExecutor")
+    @patch("concurrent.futures.ThreadPoolExecutor")
     def test_push_rules_single_batch_optimization(self, mock_executor):
         """
         Test that push_rules avoids ThreadPoolExecutor for single batch (< 500 rules).
@@ -47,17 +51,17 @@ class TestPushRulesPerf(unittest.TestCase):
         mock_executor_instance.submit.return_value = mock_future
 
         # We also need to mock _api_post_form since it will be called directly
-        # patch("main._api_post_form") patches what is in sys.modules['main']
+        # patch("api_client._api_post_form") patches what is in sys.modules['main']
         # self.main is likely sys.modules['main'] due to setUp logic
 
         with patch("sync._api_post_form") as mock_post:
-            ctx = self.main.SyncContext(
+            ctx = models.SyncContext(
                 profile_id=self.profile_id,
                 client=self.client,
                 existing_rules=self.existing_rules,
             )
-            action = self.main.RuleAction(do=self.do, status=self.status)
-            self.main.push_rules(
+            action = models.RuleAction(do=self.do, status=self.status)
+            sync.push_rules(
                 ctx,
                 self.folder_name,
                 self.folder_id,
@@ -74,8 +78,8 @@ class TestPushRulesPerf(unittest.TestCase):
             "ThreadPoolExecutor should NOT be called for single batch",
         )
 
-    @patch("main.concurrent.futures.as_completed")
-    @patch("main.concurrent.futures.ThreadPoolExecutor")
+    @patch("concurrent.futures.as_completed")
+    @patch("concurrent.futures.ThreadPoolExecutor")
     def test_push_rules_multi_batch(self, mock_executor, mock_as_completed):
         """
         Test that push_rules uses ThreadPoolExecutor for multiple batches (> 500 rules).
@@ -94,13 +98,13 @@ class TestPushRulesPerf(unittest.TestCase):
         mock_as_completed.return_value = [mock_future, mock_future]  # 2 batches
 
         with patch("sync._api_post_form"):
-            ctx = self.main.SyncContext(
+            ctx = models.SyncContext(
                 profile_id=self.profile_id,
                 client=self.client,
                 existing_rules=self.existing_rules,
             )
-            action = self.main.RuleAction(do=self.do, status=self.status)
-            self.main.push_rules(
+            action = models.RuleAction(do=self.do, status=self.status)
+            sync.push_rules(
                 ctx,
                 self.folder_name,
                 self.folder_id,
@@ -124,13 +128,13 @@ class TestPushRulesPerf(unittest.TestCase):
             existing_rules = {"h1"}
 
             with patch("sync._api_post_form"):
-                ctx = self.main.SyncContext(
+                ctx = models.SyncContext(
                     profile_id=self.profile_id,
                     client=self.client,
                     existing_rules=existing_rules,
                 )
-                action = self.main.RuleAction(do=self.do, status=self.status)
-                self.main.push_rules(
+                action = models.RuleAction(do=self.do, status=self.status)
+                sync.push_rules(
                     ctx,
                     self.folder_name,
                     self.folder_id,
@@ -142,7 +146,7 @@ class TestPushRulesPerf(unittest.TestCase):
             # h2 is NOT in existing_rules, so we should validate it.
             mock_is_valid.assert_called_once_with("h2")
 
-    @patch("main.concurrent.futures.as_completed")
+    @patch("concurrent.futures.as_completed")
     def test_push_rules_uses_provided_executor(self, mock_as_completed):
         """
         Test that push_rules uses the provided executor.
@@ -159,15 +163,15 @@ class TestPushRulesPerf(unittest.TestCase):
         # Mock as_completed to return our futures
         mock_as_completed.return_value = [mock_future, mock_future]
 
-        ctx = self.main.SyncContext(
+        ctx = models.SyncContext(
             profile_id=self.profile_id,
             client=self.client,
             existing_rules=self.existing_rules,
             batch_executor=mock_executor,
         )
-        action = self.main.RuleAction(do=self.do, status=self.status)
+        action = models.RuleAction(do=self.do, status=self.status)
 
-        self.main.push_rules(
+        sync.push_rules(
             ctx,
             self.folder_name,
             self.folder_id,
@@ -181,7 +185,7 @@ class TestPushRulesPerf(unittest.TestCase):
     @patch("sync._api_post_form")
     def test_push_rules_partial_failure_updates_existing_rules(self, mock_api_post):
         """A failed batch leaves successful batches in existing_rules."""
-        batch_size = self.main.BATCH_SIZE
+        batch_size = config.BATCH_SIZE
         hostnames = [f"example{i}.com" for i in range(batch_size)] + ["bad.com"]
 
         def side_effect(client, url, data=None):
@@ -191,15 +195,15 @@ class TestPushRulesPerf(unittest.TestCase):
 
         mock_api_post.side_effect = side_effect
 
-        ctx = self.main.SyncContext(
+        ctx = models.SyncContext(
             profile_id=self.profile_id,
             client=self.client,
             existing_rules=set(),
         )
-        action = self.main.RuleAction(do=self.do, status=self.status)
+        action = models.RuleAction(do=self.do, status=self.status)
 
         with self.assertLogs("control-d-sync", level="WARNING") as cm:
-            result = self.main.push_rules(
+            result = sync.push_rules(
                 ctx,
                 self.folder_name,
                 self.folder_id,
@@ -221,15 +225,15 @@ class TestPushRulesPerf(unittest.TestCase):
         hostnames = [f"example{i}.com" for i in range(600)]
         mock_api_post.side_effect = httpx.RequestError("boom")
 
-        ctx = self.main.SyncContext(
+        ctx = models.SyncContext(
             profile_id=self.profile_id,
             client=self.client,
             existing_rules=set(),
         )
-        action = self.main.RuleAction(do=self.do, status=self.status)
+        action = models.RuleAction(do=self.do, status=self.status)
 
         with self.assertLogs("control-d-sync", level="ERROR") as cm:
-            result = self.main.push_rules(
+            result = sync.push_rules(
                 ctx,
                 self.folder_name,
                 self.folder_id,
@@ -244,10 +248,10 @@ class TestPushRulesPerf(unittest.TestCase):
             f"Expected total-failure log, got: {cm.output}",
         )
 
-    @patch("sync.concurrent.futures.as_completed")
+    @patch("concurrent.futures.as_completed")
     def test_push_rules_provided_executor_is_not_shut_down(self, mock_as_completed):
         """An externally supplied executor must not be shut down or exited."""
-        batch_size = self.main.BATCH_SIZE
+        batch_size = config.BATCH_SIZE
         hostnames = [f"example{i}.com" for i in range(batch_size + 1)]
 
         mock_executor = MagicMock()
@@ -258,16 +262,16 @@ class TestPushRulesPerf(unittest.TestCase):
         mock_executor.submit.side_effect = [mock_future_1, mock_future_2]
         mock_as_completed.return_value = [mock_future_1, mock_future_2]
 
-        ctx = self.main.SyncContext(
+        ctx = models.SyncContext(
             profile_id=self.profile_id,
             client=self.client,
             existing_rules=set(),
             batch_executor=mock_executor,
         )
-        action = self.main.RuleAction(do=self.do, status=self.status)
+        action = models.RuleAction(do=self.do, status=self.status)
 
         with patch("sync._api_post_form"):
-            result = self.main.push_rules(
+            result = sync.push_rules(
                 ctx,
                 self.folder_name,
                 self.folder_id,
@@ -283,7 +287,7 @@ class TestPushRulesPerf(unittest.TestCase):
     @patch("sync._api_post_form")
     def test_push_rules_short_final_batch(self, mock_api_post):
         """A final batch smaller than BATCH_SIZE emits only one hostnames[0] key."""
-        batch_size = self.main.BATCH_SIZE
+        batch_size = config.BATCH_SIZE
         hostnames = [f"example{i}.com" for i in range(batch_size)] + ["final.com"]
         payloads: list[dict] = []
 
@@ -294,14 +298,14 @@ class TestPushRulesPerf(unittest.TestCase):
 
         mock_api_post.side_effect = side_effect
 
-        ctx = self.main.SyncContext(
+        ctx = models.SyncContext(
             profile_id=self.profile_id,
             client=self.client,
             existing_rules=set(),
         )
-        action = self.main.RuleAction(do=self.do, status=self.status)
+        action = models.RuleAction(do=self.do, status=self.status)
 
-        result = self.main.push_rules(
+        result = sync.push_rules(
             ctx,
             self.folder_name,
             self.folder_id,

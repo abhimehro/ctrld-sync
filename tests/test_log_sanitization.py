@@ -3,7 +3,9 @@ from unittest.mock import MagicMock, patch
 
 import api_client
 import config
-import main
+import models
+import sync
+import validation
 
 
 class TestLogSanitization(unittest.TestCase):
@@ -11,7 +13,7 @@ class TestLogSanitization(unittest.TestCase):
         """Test that sanitize_for_log escapes ANSI characters."""
         # ANSI Red color
         malicious_input = "\x1b[31mMalicious"
-        sanitized = main.sanitize_for_log(malicious_input)
+        sanitized = validation.sanitize_for_log(malicious_input)
 
         # repr() escapes \x1b as \x1b (4 chars: \, x, 1, b)
         # So the output string should contain literal backslash
@@ -20,7 +22,7 @@ class TestLogSanitization(unittest.TestCase):
         self.assertNotIn("\x1b", sanitized)
 
     @patch("sync.log")
-    @patch("main.time.sleep")
+    @patch("time.sleep")
     @patch("sync._api_post")
     @patch("sync._api_get")
     def test_create_folder_logs_unsafe_name(
@@ -40,13 +42,13 @@ class TestLogSanitization(unittest.TestCase):
 
         unsafe_name = "\x1b[31mUNSAFE"
 
-        ctx = main.SyncContext(
+        ctx = models.SyncContext(
             profile_id="pid", client=MagicMock(), existing_rules=set()
         )
-        action = main.RuleAction(do=0, status=1)
-        main.create_folder(ctx, unsafe_name, action)
+        action = models.RuleAction(do=0, status=1)
+        sync.create_folder(ctx, unsafe_name, action)
 
-        sanitized_name = main.sanitize_for_log(unsafe_name)
+        sanitized_name = validation.sanitize_for_log(unsafe_name)
 
         found_sanitized = False
         found_raw = False
@@ -65,14 +67,14 @@ class TestLogSanitization(unittest.TestCase):
     def test_sanitize_for_log_redacts_basic_auth(self):
         """Test that sanitize_for_log redacts Basic Auth credentials in URLs."""
         url = "https://user:password123@example.com/folder.json"
-        sanitized = main.sanitize_for_log(url)
+        sanitized = validation.sanitize_for_log(url)
         self.assertNotIn("password123", sanitized)
         self.assertIn("[REDACTED]", sanitized)
 
     def test_sanitize_for_log_redacts_query_params(self):
         """Test that sanitize_for_log redacts sensitive query parameters."""
         url = "https://example.com/api?secret=mysecretkey&authorization=Bearer123"
-        sanitized = main.sanitize_for_log(url)
+        sanitized = validation.sanitize_for_log(url)
         self.assertNotIn("mysecretkey", sanitized)
         self.assertNotIn("Bearer123", sanitized)
         self.assertIn("secret=[REDACTED]", sanitized)
@@ -81,7 +83,7 @@ class TestLogSanitization(unittest.TestCase):
     def test_sanitize_for_log_redacts_multiple_params(self):
         """Test redaction of multiple sensitive params while preserving safe ones."""
         url = "https://example.com/api?id=123&token=abc&name=user&api_key=def"
-        sanitized = main.sanitize_for_log(url)
+        sanitized = validation.sanitize_for_log(url)
         self.assertIn("id=123", sanitized)
         self.assertIn("name=user", sanitized)
         self.assertIn("token=[REDACTED]", sanitized)
@@ -90,14 +92,14 @@ class TestLogSanitization(unittest.TestCase):
     def test_sanitize_for_log_case_insensitive(self):
         """Test that query param redaction is case-insensitive."""
         url = "https://example.com/api?TOKEN=mytoken"
-        sanitized = main.sanitize_for_log(url)
+        sanitized = validation.sanitize_for_log(url)
         self.assertNotIn("mytoken", sanitized)
         self.assertIn("[REDACTED]", sanitized)
 
     def test_sanitize_for_log_redacts_authorization_param(self):
         """Test that sanitize_for_log redacts the authorization query parameter."""
         url = "https://example.com/api?authorization=Bearer%20mytoken"
-        sanitized = main.sanitize_for_log(url)
+        sanitized = validation.sanitize_for_log(url)
         self.assertNotIn("Bearer%20mytoken", sanitized)
         self.assertIn("authorization=[REDACTED]", sanitized)
 
