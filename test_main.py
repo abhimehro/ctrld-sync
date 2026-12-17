@@ -350,7 +350,7 @@ def test_verify_access_and_get_folders_401(monkeypatch):
     mock_log = MagicMock()
     monkeypatch.setattr(m, "log", mock_log)
 
-    assert sync.verify_access_and_get_folders(mock_client, "invalid_token") is None
+    assert sync.verify_access_and_get_folders(mock_client, "invalid_token") is None  # nosec B101
     assert mock_log.critical.call_count >= 1
     # Check for authentication failed message
     args = str(mock_log.critical.call_args_list)
@@ -372,7 +372,7 @@ def test_verify_access_and_get_folders_403(monkeypatch):
     mock_log = MagicMock()
     monkeypatch.setattr(m, "log", mock_log)
 
-    assert sync.verify_access_and_get_folders(mock_client, "forbidden_profile") is None
+    assert sync.verify_access_and_get_folders(mock_client, "forbidden_profile") is None  # nosec B101
     assert mock_log.critical.call_count == 1
     assert "Access Denied" in str(mock_log.critical.call_args)
 
@@ -392,7 +392,7 @@ def test_verify_access_and_get_folders_404(monkeypatch):
     mock_log = MagicMock()
     monkeypatch.setattr(m, "log", mock_log)
 
-    assert sync.verify_access_and_get_folders(mock_client, "missing_profile") is None
+    assert sync.verify_access_and_get_folders(mock_client, "missing_profile") is None  # nosec B101
     assert mock_log.critical.call_count >= 1
     assert "Profile Not Found" in str(mock_log.critical.call_args_list)
 
@@ -416,7 +416,7 @@ def test_verify_access_and_get_folders_500_retry(monkeypatch):
     monkeypatch.setattr("time.sleep", lambda x: None)
     monkeypatch.setattr(api_client, "MAX_RETRIES", 2)
 
-    assert sync.verify_access_and_get_folders(mock_client, "profile") is None
+    assert sync.verify_access_and_get_folders(mock_client, "profile") is None  # nosec B101
     assert mock_client.get.call_count == 2
     assert mock_log.error.called
     assert "500" in str(mock_log.error.call_args)

@@ -66,7 +66,11 @@ from models import (  # noqa: F401
     SyncProfileOptions,
     SyncResult,
 )
-from sync import create_client, push_rules, sync_profile  # noqa: F401
+from sync import (
+    create_client,
+    push_rules,  # noqa: F401  # pylint: disable=unused-import
+    sync_profile,
+)
 from validation import (  # noqa: F401
     DEFAULT_ALLOWED_BLOCKLIST_DOMAINS,
     extract_profile_id,
