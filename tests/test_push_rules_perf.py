@@ -5,12 +5,12 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 
+# Add root to path to import main
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 import config
 import models
 import sync
-
-# Add root to path to import main
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 class TestPushRulesPerf(unittest.TestCase):

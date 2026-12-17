@@ -496,6 +496,8 @@ class TestDiskCache(unittest.TestCase):
 
     def test_main_injects_sanitize_for_log_into_cache(self):
         """After importing main, cache._sanitize_fn must be validation.sanitize_for_log."""
+        import main  # noqa: F401
+
         self.assertIs(cache._sanitize_fn, validation.sanitize_for_log)
 
     def test_injected_sanitizer_redacts_token(self):

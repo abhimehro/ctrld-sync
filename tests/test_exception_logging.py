@@ -164,34 +164,32 @@ class TestExceptionLogging(unittest.TestCase):
     @patch("api_client.log")
     def test_retry_request_redacts_exception(self, mock_log):
         """Test that _retry_request redacts tokens in warning messages."""
-        # Setup - create an exception with sensitive data
-        error_with_token = httpx.RequestError(
-            "Connection to https://api.example.com?secret=HIDDEN_KEY_999",
-            request=MagicMock(),
-        )
-
-        # Create a failing request function
-        def failing_request():
-            raise error_with_token
-
-        # Action
+        original_sanitize = api_client._sanitize_fn
+        api_client._sanitize_fn = validation.sanitize_for_log
         try:
-            api_client._retry_request(failing_request, max_retries=2, delay=0.01)
-        except httpx.RequestError:
-            pass  # Expected to fail after retries
-
-        # Assertion
-        self.assertTrue(mock_log.warning.called, "log.warning should have been called")
-
-        # Get all warning calls
-        warning_calls = mock_log.warning.call_args_list
-
-        # Check that the secret is redacted
-        for call in warning_calls:
-            logged_message = str(call[0][0])
-            self.assertNotIn(
-                "HIDDEN_KEY_999", logged_message, "Secret key leaked in logs!"
+            error_with_token = httpx.RequestError(
+                "Connection to https://api.example.com?secret=HIDDEN_KEY_999",
+                request=MagicMock(),
             )
+
+            def failing_request():
+                raise error_with_token
+
+            try:
+                api_client._retry_request(failing_request, max_retries=2, delay=0.01)
+            except httpx.RequestError:
+                pass
+
+            self.assertTrue(
+                mock_log.warning.called, "log.warning should have been called"
+            )
+            for call in mock_log.warning.call_args_list:
+                logged_message = str(call[0][0])
+                self.assertNotIn(
+                    "HIDDEN_KEY_999", logged_message, "Secret key leaked in logs!"
+                )
+        finally:
+            api_client._sanitize_fn = original_sanitize
 
     @patch("sync.log")
     def test_root_rules_http_error_logs_debug(self, mock_log):

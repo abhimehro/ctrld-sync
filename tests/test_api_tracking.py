@@ -4,11 +4,11 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
+sys.path.insert(0, ".")
+
 import api_client
 import gh_client
 import sync
-
-sys.path.insert(0, ".")
 
 
 class TestAPITracking(unittest.TestCase):
