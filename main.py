@@ -74,6 +74,18 @@ from validation import (  # noqa: F401
     validate_profile_id,
 )
 
+__all__ = [
+    "DEFAULT_ALLOWED_BLOCKLIST_DOMAINS",
+    "DEFAULT_FOLDER_URLS",
+    "RuleAction",
+    "SyncContext",
+    "_validate_config",
+    "get_default_config",
+    "is_valid_rule",
+    "load_config",
+    "push_rules",
+]
+
 # SECURITY: Check .env permissions will be called in main() to avoid side effects at import time
 
 
