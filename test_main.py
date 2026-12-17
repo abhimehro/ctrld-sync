@@ -437,7 +437,7 @@ def test_verify_access_and_get_folders_network_error(monkeypatch):
     monkeypatch.setattr("time.sleep", lambda x: None)
     monkeypatch.setattr(api_client, "MAX_RETRIES", 2)
 
-    assert sync.verify_access_and_get_folders(mock_client, "profile") is None
+    assert sync.verify_access_and_get_folders(mock_client, "profile") is None  # nosec B101
     assert mock_client.get.call_count == 2
     assert mock_log.error.called
     error_msg = str(mock_log.error.call_args)
@@ -447,28 +447,28 @@ def test_verify_access_and_get_folders_network_error(monkeypatch):
 # Case 8: extract_profile_id correctly extracts ID from URL or returns input
 def test_extract_profile_id():
     # Regular ID
-    assert validation.extract_profile_id("12345") == "12345"
+    assert validation.extract_profile_id("12345") == "12345"  # nosec B101
     # URL with /filters
-    assert (
+    assert (  # nosec B101
         validation.extract_profile_id("https://controld.com/dashboard/profiles/12345/filters")
         == "12345"
     )
     # URL without /filters
-    assert (
+    assert (  # nosec B101
         validation.extract_profile_id("https://controld.com/dashboard/profiles/12345")
         == "12345"
     )
     # URL with params
-    assert (
+    assert (  # nosec B101
         validation.extract_profile_id("https://controld.com/dashboard/profiles/12345?foo=bar")
         == "12345"
     )
     # Clean up whitespace
-    assert validation.extract_profile_id("  12345  ") == "12345"
+    assert validation.extract_profile_id("  12345  ") == "12345"  # nosec B101
     # Invalid input returns as is (cleaned)
-    assert validation.extract_profile_id("random-string") == "random-string"
+    assert validation.extract_profile_id("random-string") == "random-string"  # nosec B101
     # Empty input
-    assert validation.extract_profile_id("") == ""
+    assert validation.extract_profile_id("") == ""  # nosec B101
 
 
 # Case 9: Interactive input handles URL pasting
@@ -521,13 +521,13 @@ def test_validate_profile_id_log_errors(monkeypatch):
     monkeypatch.setattr(m, "log", mock_log)
 
     # Invalid ID with logging enabled (default)
-    assert validation.validate_profile_id("invalid spaces") is False
+    assert validation.validate_profile_id("invalid spaces") is False  # nosec B101
     assert mock_log.error.called
 
     mock_log.reset_mock()
 
     # Invalid ID with logging disabled
-    assert validation.validate_profile_id("invalid spaces", log_errors=False) is False
+    assert validation.validate_profile_id("invalid spaces", log_errors=False) is False  # nosec B101
     assert not mock_log.error.called
 
 
@@ -603,8 +603,8 @@ def test_render_progress_bar(monkeypatch):
     assert "50%" in combined
     assert "5/10" in combined
     # Color codes (accessing instance Colors or m.Colors)
-    assert display.Colors.CYAN in combined
-    assert display.Colors.ENDC in combined
+    assert display.Colors.CYAN in combined  # nosec B101
+    assert display.Colors.ENDC in combined  # nosec B101
 
 
 # Case 14: get_validated_input handles KeyboardInterrupt gracefully
@@ -809,56 +809,56 @@ def test_validate_folder_data_structure(monkeypatch):
     # 1. Invalid 'rules' type (string instead of list)
     invalid_rules = valid_base.copy()
     invalid_rules["rules"] = "not_a_list"
-    assert validation.validate_folder_data(invalid_rules, "url") is False
+    assert validation.validate_folder_data(invalid_rules, "url") is False  # nosec B101
     assert "rules" in str(mock_log.error.call_args)
     mock_log.reset_mock()
 
     # 2. Invalid 'rule_groups' type (string instead of list)
     invalid_rg_type = valid_base.copy()
     invalid_rg_type["rule_groups"] = "not_a_list"
-    assert validation.validate_folder_data(invalid_rg_type, "url") is False
+    assert validation.validate_folder_data(invalid_rg_type, "url") is False  # nosec B101
     assert "rule_groups" in str(mock_log.error.call_args)
     mock_log.reset_mock()
 
     # 3. Invalid 'rule_groups' content (list of strings instead of dicts)
     invalid_rg_content = valid_base.copy()
     invalid_rg_content["rule_groups"] = ["not_a_dict"]
-    assert validation.validate_folder_data(invalid_rg_content, "url") is False
+    assert validation.validate_folder_data(invalid_rg_content, "url") is False  # nosec B101
     assert "must be an object" in str(mock_log.error.call_args)
     mock_log.reset_mock()
 
     # 4. Invalid 'rules' inside 'rule_groups'
     invalid_rg_rules = valid_base.copy()
     invalid_rg_rules["rule_groups"] = [{"rules": "not_a_list"}]
-    assert validation.validate_folder_data(invalid_rg_rules, "url") is False
+    assert validation.validate_folder_data(invalid_rg_rules, "url") is False  # nosec B101
     assert "must be a list" in str(mock_log.error.call_args)
     mock_log.reset_mock()
 
     # 5. Valid cases
     valid_rules = valid_base.copy()
     valid_rules["rules"] = [{"PK": "rule1"}]
-    assert validation.validate_folder_data(valid_rules, "url") is True
+    assert validation.validate_folder_data(valid_rules, "url") is True  # nosec B101
 
     valid_rg = valid_base.copy()
     valid_rg["rule_groups"] = [{"rules": [{"PK": "rule1"}]}]
-    assert validation.validate_folder_data(valid_rg, "url") is True
+    assert validation.validate_folder_data(valid_rg, "url") is True  # nosec B101
 
 
 def test_is_valid_profile_id_format(monkeypatch):
     reload_main_with_env(monkeypatch)
     # Valid IDs
-    assert validation.is_valid_profile_id_format("12345abc") is True
-    assert validation.is_valid_profile_id_format("my_profile-123") is True
+    assert validation.is_valid_profile_id_format("12345abc") is True  # nosec B101
+    assert validation.is_valid_profile_id_format("my_profile-123") is True  # nosec B101
 
     # Invalid: Contains null byte
-    assert validation.is_valid_profile_id_format("123\x00456") is False
+    assert validation.is_valid_profile_id_format("123\x00456") is False  # nosec B101
 
     # Invalid: Characters not in PROFILE_ID_PATTERN
-    assert validation.is_valid_profile_id_format("profile.123") is False
-    assert validation.is_valid_profile_id_format("profile/123") is False
-    assert validation.is_valid_profile_id_format("profile space") is False
-    assert validation.is_valid_profile_id_format("profile@123") is False
+    assert validation.is_valid_profile_id_format("profile.123") is False  # nosec B101
+    assert validation.is_valid_profile_id_format("profile/123") is False  # nosec B101
+    assert validation.is_valid_profile_id_format("profile space") is False  # nosec B101
+    assert validation.is_valid_profile_id_format("profile@123") is False  # nosec B101
 
     # Invalid: Exceeds MAX_PROFILE_ID_LENGTH (64)
     long_id = "a" * 65
-    assert validation.is_valid_profile_id_format(long_id) is False
+    assert validation.is_valid_profile_id_format(long_id) is False  # nosec B101
