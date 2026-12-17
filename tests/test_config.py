@@ -441,6 +441,6 @@ def test_load_config_yaml_merge_sequence_keeps_first_mapping_precedence(tmp_path
     )
     cfg = main.load_config(config_path=str(p))
     folder = cfg["folders"][0]
-    assert folder["url"] == "https://example.com/preferred.json"
+    assert folder["url"] == "https://example.com/preferred.json"  # nosec B101
     # Keys present only in the later mapping are still merged in.
-    assert folder["name"] == "Fallback name"
+    assert folder["name"] == "Fallback name"  # nosec B101
