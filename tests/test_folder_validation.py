@@ -17,7 +17,8 @@ def mock_main_log() -> MagicMock:
         main.log = original_log
 
 
-def test_folder_name_security_valid_and_simple_invalid(mock_main_log: MagicMock) -> None:
+@pytest.mark.usefixtures("mock_main_log")
+def test_folder_name_security_valid_and_simple_invalid() -> None:
     """validate_folder_data accepts safe names and rejects obvious bad input."""
     valid_data = {"group": {"group": "Safe Folder Name (Work)"}}
     assert validation.validate_folder_data(valid_data, "http://valid.com") is True
@@ -35,10 +36,9 @@ def test_folder_name_security_valid_and_simple_invalid(mock_main_log: MagicMock)
     assert validation.validate_folder_data(empty_data, "http://empty.com") is False
 
 
+@pytest.mark.usefixtures("mock_main_log")
 @pytest.mark.parametrize("separator", ["/", "\\"])
-def test_folder_name_security_rejects_path_separators(
-    mock_main_log: MagicMock, separator: str
-) -> None:
+def test_folder_name_security_rejects_path_separators(separator: str) -> None:
     separator_data = {"group": {"group": f"Folder{separator}Name"}}
     assert (
         validation.validate_folder_data(
@@ -63,10 +63,10 @@ _BIDI_TEST_CASES = [
 ]
 
 
+@pytest.mark.usefixtures("mock_main_log")
 @pytest.mark.parametrize("char,description", _BIDI_TEST_CASES)
 @pytest.mark.parametrize("position", ["middle", "start", "end"])
 def test_folder_name_security_rejects_bidi_characters(
-    mock_main_log: MagicMock,
     char: str,
     description: str,
     position: str,
@@ -86,22 +86,18 @@ def test_folder_name_security_rejects_bidi_characters(
     )
 
 
+@pytest.mark.usefixtures("mock_main_log")
 @pytest.mark.parametrize("pt_name", [".", ".."])
-def test_folder_name_security_rejects_path_traversal(
-    mock_main_log: MagicMock, pt_name: str
-) -> None:
+def test_folder_name_security_rejects_path_traversal(pt_name: str) -> None:
     pt_data = {"group": {"group": pt_name}}
     assert (
         validation.validate_folder_data(pt_data, f"http://pt-{pt_name}.com") is False
     ), f"Path traversal name '{pt_name}' should be blocked"
 
 
-@pytest.mark.parametrize(
-    "opt_name", ["-flag", "--flag", "-v", "--verbose"]
-)
-def test_folder_name_security_rejects_option_injection(
-    mock_main_log: MagicMock, opt_name: str
-) -> None:
+@pytest.mark.usefixtures("mock_main_log")
+@pytest.mark.parametrize("opt_name", ["-flag", "--flag", "-v", "--verbose"])
+def test_folder_name_security_rejects_option_injection(opt_name: str) -> None:
     opt_data = {"group": {"group": opt_name}}
     assert (
         validation.validate_folder_data(opt_data, f"http://opt-{opt_name}.com") is False
