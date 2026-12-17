@@ -8,6 +8,12 @@ import dotenv
 import httpx
 import pytest
 
+import api_client
+import config
+import display
+import sync
+import validation
+
 
 def mock_load_dotenv(*args: Any, **kwargs: Any) -> bool:
     return True
@@ -93,13 +99,13 @@ def test_use_colors_respects_isatty_false(monkeypatch):
 # Case 2: get_all_existing_rules updates all_rules set correctly without locking
 def test_get_all_existing_rules_updates_correctly(monkeypatch):
     # Setup
-    m = reload_main_with_env(monkeypatch, no_color="1")  # Disable colors for simplicity
+    reload_main_with_env(monkeypatch, no_color="1")  # Disable colors for simplicity
     mock_client = MagicMock()
     profile_id = "test_profile"
 
     # Mock helpers
     mock_list_folders = MagicMock(return_value={"FolderA": "id_A", "FolderB": "id_B"})
-    monkeypatch.setattr(m.sync, "list_existing_folders", mock_list_folders)
+    monkeypatch.setattr(sync, "list_existing_folders", mock_list_folders)
 
     # Mock _api_get to return different rules for root vs folders
     def side_effect(client, url):
@@ -114,10 +120,10 @@ def test_get_all_existing_rules_updates_correctly(monkeypatch):
             mock_resp.json.return_value = {"body": {"rules": [{"PK": "rule_B1"}]}}
         return mock_resp
 
-    monkeypatch.setattr(m.sync, "_api_get", side_effect)
+    monkeypatch.setattr(sync, "_api_get", side_effect)
 
     # Execution
-    rules = m.get_all_existing_rules(mock_client, profile_id)
+    rules = sync.get_all_existing_rules(mock_client, profile_id)
 
     # Verification
     expected_rules = {"rule_root", "rule_A1", "rule_A2", "rule_B1"}
@@ -129,10 +135,10 @@ def test_push_rules_updates_data_with_batch_keys(monkeypatch):
     m = reload_main_with_env(monkeypatch)
     mock_client = MagicMock()
     mock_post_form = MagicMock()
-    monkeypatch.setattr(m.sync, "_api_post_form", mock_post_form)
+    monkeypatch.setattr(sync, "_api_post_form", mock_post_form)
 
     # Create enough hostnames for one batch
-    batch_size = m.BATCH_SIZE
+    batch_size = config.BATCH_SIZE
     hostnames = [f"host{i}" for i in range(batch_size)]
 
     ctx = m.SyncContext(profile_id="p1", client=mock_client, existing_rules=set())
@@ -162,7 +168,7 @@ def test_push_rules_updates_data_with_batch_keys(monkeypatch):
 def test_push_rules_updates_existing_rules(monkeypatch):
     m = reload_main_with_env(monkeypatch)
     mock_client = MagicMock()
-    monkeypatch.setattr(m.sync, "_api_post_form", MagicMock())
+    monkeypatch.setattr(sync, "_api_post_form", MagicMock())
 
     hostnames = ["h1", "h2"]
     existing_rules: set[str] = set()
@@ -187,7 +193,7 @@ def test_push_rules_updates_existing_rules(monkeypatch):
 def test_push_rules_logs_conditionally_use_colors(monkeypatch):
     # Test when USE_COLORS is False
     m_no_color = reload_main_with_env(monkeypatch, no_color="1")
-    monkeypatch.setattr(m_no_color, "_api_post_form", MagicMock())
+    monkeypatch.setattr(api_client, "_api_post_form", MagicMock())
     mock_log = MagicMock()
     monkeypatch.setattr(m_no_color, "log", mock_log)
 
@@ -212,7 +218,7 @@ def test_push_rules_logs_conditionally_use_colors(monkeypatch):
 
     # Test when USE_COLORS is True
     m_color = reload_main_with_env(monkeypatch, no_color=None, isatty=True)
-    monkeypatch.setattr(m_color, "_api_post_form", MagicMock())
+    monkeypatch.setattr(api_client, "_api_post_form", MagicMock())
     monkeypatch.setattr(m_color, "log", mock_log)
     mock_log.reset_mock()
 
@@ -232,7 +238,7 @@ def test_push_rules_logs_conditionally_use_colors(monkeypatch):
 # Case 5: push_rules writes colored progress and completion messages to stderr when USE_COLORS is True
 def test_push_rules_writes_colored_stderr(monkeypatch):
     m = reload_main_with_env(monkeypatch, no_color=None, isatty=True)
-    monkeypatch.setattr(m.sync, "_api_post_form", MagicMock())
+    monkeypatch.setattr(sync, "_api_post_form", MagicMock())
 
     mock_stderr = MagicMock()
     monkeypatch.setattr(sys, "stderr", mock_stderr)
@@ -310,7 +316,7 @@ def test_interactive_prompts_show_hints(monkeypatch, capsys):
 
 # Case 7: verify_access_and_get_folders handles success and errors correctly
 def test_verify_access_and_get_folders_success(monkeypatch):
-    m = reload_main_with_env(monkeypatch)
+    reload_main_with_env(monkeypatch)
     mock_client = MagicMock()
     mock_response = MagicMock()
     mock_response.json.return_value = {
@@ -324,7 +330,7 @@ def test_verify_access_and_get_folders_success(monkeypatch):
     mock_client.get.return_value = mock_response
     mock_response.raise_for_status.return_value = None
 
-    result = m.verify_access_and_get_folders(mock_client, "valid_profile")
+    result = sync.verify_access_and_get_folders(mock_client, "valid_profile")
     assert result == {"Folder A": "id_a", "Folder B": "id_b"}
 
 
@@ -344,7 +350,7 @@ def test_verify_access_and_get_folders_401(monkeypatch):
     mock_log = MagicMock()
     monkeypatch.setattr(m, "log", mock_log)
 
-    assert m.verify_access_and_get_folders(mock_client, "invalid_token") is None
+    assert sync.verify_access_and_get_folders(mock_client, "invalid_token") is None
     assert mock_log.critical.call_count >= 1
     # Check for authentication failed message
     args = str(mock_log.critical.call_args_list)
@@ -366,7 +372,7 @@ def test_verify_access_and_get_folders_403(monkeypatch):
     mock_log = MagicMock()
     monkeypatch.setattr(m, "log", mock_log)
 
-    assert m.verify_access_and_get_folders(mock_client, "forbidden_profile") is None
+    assert sync.verify_access_and_get_folders(mock_client, "forbidden_profile") is None
     assert mock_log.critical.call_count == 1
     assert "Access Denied" in str(mock_log.critical.call_args)
 
@@ -386,7 +392,7 @@ def test_verify_access_and_get_folders_404(monkeypatch):
     mock_log = MagicMock()
     monkeypatch.setattr(m, "log", mock_log)
 
-    assert m.verify_access_and_get_folders(mock_client, "missing_profile") is None
+    assert sync.verify_access_and_get_folders(mock_client, "missing_profile") is None
     assert mock_log.critical.call_count >= 1
     assert "Profile Not Found" in str(mock_log.critical.call_args_list)
 
@@ -406,11 +412,11 @@ def test_verify_access_and_get_folders_500_retry(monkeypatch):
 
     mock_log = MagicMock()
     monkeypatch.setattr(m, "log", mock_log)
-    monkeypatch.setattr(m.api_client, "RETRY_DELAY", 0.001)
+    monkeypatch.setattr(api_client, "RETRY_DELAY", 0.001)
     monkeypatch.setattr("time.sleep", lambda x: None)
-    monkeypatch.setattr(m.api_client, "MAX_RETRIES", 2)
+    monkeypatch.setattr(api_client, "MAX_RETRIES", 2)
 
-    assert m.verify_access_and_get_folders(mock_client, "profile") is None
+    assert sync.verify_access_and_get_folders(mock_client, "profile") is None
     assert mock_client.get.call_count == 2
     assert mock_log.error.called
     assert "500" in str(mock_log.error.call_args)
@@ -427,11 +433,11 @@ def test_verify_access_and_get_folders_network_error(monkeypatch):
 
     mock_log = MagicMock()
     monkeypatch.setattr(m, "log", mock_log)
-    monkeypatch.setattr(m.api_client, "RETRY_DELAY", 0.001)
+    monkeypatch.setattr(api_client, "RETRY_DELAY", 0.001)
     monkeypatch.setattr("time.sleep", lambda x: None)
-    monkeypatch.setattr(m.api_client, "MAX_RETRIES", 2)
+    monkeypatch.setattr(api_client, "MAX_RETRIES", 2)
 
-    assert m.verify_access_and_get_folders(mock_client, "profile") is None
+    assert sync.verify_access_and_get_folders(mock_client, "profile") is None
     assert mock_client.get.call_count == 2
     assert mock_log.error.called
     error_msg = str(mock_log.error.call_args)
@@ -441,28 +447,28 @@ def test_verify_access_and_get_folders_network_error(monkeypatch):
 # Case 8: extract_profile_id correctly extracts ID from URL or returns input
 def test_extract_profile_id():
     # Regular ID
-    assert main.extract_profile_id("12345") == "12345"
+    assert validation.extract_profile_id("12345") == "12345"
     # URL with /filters
     assert (
-        main.extract_profile_id("https://controld.com/dashboard/profiles/12345/filters")
+        validation.extract_profile_id("https://controld.com/dashboard/profiles/12345/filters")
         == "12345"
     )
     # URL without /filters
     assert (
-        main.extract_profile_id("https://controld.com/dashboard/profiles/12345")
+        validation.extract_profile_id("https://controld.com/dashboard/profiles/12345")
         == "12345"
     )
     # URL with params
     assert (
-        main.extract_profile_id("https://controld.com/dashboard/profiles/12345?foo=bar")
+        validation.extract_profile_id("https://controld.com/dashboard/profiles/12345?foo=bar")
         == "12345"
     )
     # Clean up whitespace
-    assert main.extract_profile_id("  12345  ") == "12345"
+    assert validation.extract_profile_id("  12345  ") == "12345"
     # Invalid input returns as is (cleaned)
-    assert main.extract_profile_id("random-string") == "random-string"
+    assert validation.extract_profile_id("random-string") == "random-string"
     # Empty input
-    assert main.extract_profile_id("") == ""
+    assert validation.extract_profile_id("") == ""
 
 
 # Case 9: Interactive input handles URL pasting
@@ -515,19 +521,19 @@ def test_validate_profile_id_log_errors(monkeypatch):
     monkeypatch.setattr(m, "log", mock_log)
 
     # Invalid ID with logging enabled (default)
-    assert m.validate_profile_id("invalid spaces") is False
+    assert validation.validate_profile_id("invalid spaces") is False
     assert mock_log.error.called
 
     mock_log.reset_mock()
 
     # Invalid ID with logging disabled
-    assert m.validate_profile_id("invalid spaces", log_errors=False) is False
+    assert validation.validate_profile_id("invalid spaces", log_errors=False) is False
     assert not mock_log.error.called
 
 
 # Case 11: get_validated_input retries on invalid input and returns valid input
 def test_get_validated_input_retry(monkeypatch, capsys):
-    m = reload_main_with_env(monkeypatch)
+    reload_main_with_env(monkeypatch)
 
     # Mock input to return invalid first, then valid
     # First call: empty string -> "Value cannot be empty"
@@ -539,7 +545,7 @@ def test_get_validated_input_retry(monkeypatch, capsys):
     def validator(x):
         return x == "valid"
 
-    result = m.get_validated_input("Prompt: ", validator, "Error message")
+    result = display.get_validated_input("Prompt: ", validator, "Error message")
 
     assert result == "valid"
     assert input_mock.call_count == 3
@@ -556,7 +562,7 @@ def test_get_validated_input_retry(monkeypatch, capsys):
 
 # Case 12: get_password works with getpass
 def test_get_password(monkeypatch, capsys):
-    m = reload_main_with_env(monkeypatch)
+    reload_main_with_env(monkeypatch)
 
     getpass_mock = MagicMock(side_effect=["", "secret"])
     monkeypatch.setattr("getpass.getpass", getpass_mock)
@@ -564,7 +570,7 @@ def test_get_password(monkeypatch, capsys):
     def validator(x):
         return True
 
-    result = m.get_password("Password: ", validator, "Error")
+    result = display.get_password("Password: ", validator, "Error")
 
     assert result == "secret"
     assert getpass_mock.call_count == 2
@@ -579,11 +585,11 @@ def test_get_password(monkeypatch, capsys):
 
 # Case 13: render_progress_bar renders correctly
 def test_render_progress_bar(monkeypatch):
-    m = reload_main_with_env(monkeypatch, no_color=None, isatty=True)
+    reload_main_with_env(monkeypatch, no_color=None, isatty=True)
     mock_stderr = MagicMock()
     monkeypatch.setattr(sys, "stderr", mock_stderr)
 
-    m.render_progress_bar(5, 10, "Test", prefix="T")
+    display.render_progress_bar(5, 10, "Test", prefix="T")
 
     # Check output
     writes = [args[0] for args, _ in mock_stderr.write.call_args_list]
@@ -597,19 +603,19 @@ def test_render_progress_bar(monkeypatch):
     assert "50%" in combined
     assert "5/10" in combined
     # Color codes (accessing instance Colors or m.Colors)
-    assert m.Colors.CYAN in combined
-    assert m.Colors.ENDC in combined
+    assert display.Colors.CYAN in combined
+    assert display.Colors.ENDC in combined
 
 
 # Case 14: get_validated_input handles KeyboardInterrupt gracefully
 def test_get_validated_input_interrupt(monkeypatch, capsys):
-    m = reload_main_with_env(monkeypatch)
+    reload_main_with_env(monkeypatch)
 
     # Mock input to raise KeyboardInterrupt
     monkeypatch.setattr("builtins.input", MagicMock(side_effect=KeyboardInterrupt))
 
     with pytest.raises(SystemExit) as e:
-        m.get_validated_input("Prompt: ", lambda x: True, "Error")
+        display.get_validated_input("Prompt: ", lambda x: True, "Error")
 
     # Check exit code is 130
     assert e.value.code == 130
@@ -620,13 +626,13 @@ def test_get_validated_input_interrupt(monkeypatch, capsys):
 
 
 def test_get_password_interrupt(monkeypatch, capsys):
-    m = reload_main_with_env(monkeypatch)
+    reload_main_with_env(monkeypatch)
 
     # Mock input to raise KeyboardInterrupt
     monkeypatch.setattr("getpass.getpass", MagicMock(side_effect=KeyboardInterrupt))
 
     with pytest.raises(SystemExit) as e:
-        m.get_password("Prompt: ", lambda x: True, "Error")
+        display.get_password("Prompt: ", lambda x: True, "Error")
 
     # Check exit code is 130
     assert e.value.code == 130
@@ -640,13 +646,13 @@ def test_get_password_interrupt(monkeypatch, capsys):
 @pytest.mark.parametrize("exception", [KeyboardInterrupt, EOFError])
 def test_get_validated_input_graceful_exit(monkeypatch, capsys, exception):
     """Test graceful exit on user cancellation (Ctrl+C/Ctrl+D) for regular inputs."""
-    m = reload_main_with_env(monkeypatch)
+    reload_main_with_env(monkeypatch)
 
     # Mock input to raise the specified exception
     monkeypatch.setattr("builtins.input", MagicMock(side_effect=exception))
 
     with pytest.raises(SystemExit) as e:
-        m.get_validated_input("Prompt: ", lambda x: True, "Error")
+        display.get_validated_input("Prompt: ", lambda x: True, "Error")
 
     # Check exit code is 130 (standard for SIGINT)
     assert e.value.code == 130
@@ -659,13 +665,13 @@ def test_get_validated_input_graceful_exit(monkeypatch, capsys, exception):
 @pytest.mark.parametrize("exception", [KeyboardInterrupt, EOFError])
 def test_get_password_graceful_exit(monkeypatch, capsys, exception):
     """Test graceful exit on user cancellation (Ctrl+C/Ctrl+D) for password inputs."""
-    m = reload_main_with_env(monkeypatch)
+    reload_main_with_env(monkeypatch)
 
     # Mock input to raise the specified exception
     monkeypatch.setattr("getpass.getpass", MagicMock(side_effect=exception))
 
     with pytest.raises(SystemExit) as e:
-        m.get_password("Prompt: ", lambda x: True, "Error")
+        display.get_password("Prompt: ", lambda x: True, "Error")
 
     # Check exit code is 130 (standard for SIGINT)
     assert e.value.code == 130
@@ -678,38 +684,38 @@ def test_get_password_graceful_exit(monkeypatch, capsys, exception):
 # Case 16: _get_progress_bar_width returns correct values based on terminal size
 def test_get_progress_bar_width(monkeypatch):
     """Test dynamic progress bar width calculation with various terminal sizes."""
-    m = reload_main_with_env(monkeypatch)
+    reload_main_with_env(monkeypatch)
 
     # Test very narrow terminal (30 cols) -> min clamp at 15
     monkeypatch.setattr("shutil.get_terminal_size", lambda fallback: (30, 24))
-    width = m._get_progress_bar_width()
+    width = display._get_progress_bar_width()
     assert width == 15  # 30 * 0.4 = 12, clamped to min 15
 
     # Test narrow terminal (50 cols) -> 40% = 20
     monkeypatch.setattr("shutil.get_terminal_size", lambda fallback: (50, 24))
-    width = m._get_progress_bar_width()
+    width = display._get_progress_bar_width()
     assert width == 20  # 50 * 0.4 = 20
 
     # Test standard terminal (80 cols) -> 40% = 32
     monkeypatch.setattr("shutil.get_terminal_size", lambda fallback: (80, 24))
-    width = m._get_progress_bar_width()
+    width = display._get_progress_bar_width()
     assert width == 32  # 80 * 0.4 = 32
 
     # Test medium terminal (100 cols) -> 40% = 40
     monkeypatch.setattr("shutil.get_terminal_size", lambda fallback: (100, 24))
-    width = m._get_progress_bar_width()
+    width = display._get_progress_bar_width()
     assert width == 40  # 100 * 0.4 = 40
 
     # Test wide terminal (200 cols) -> max clamp at 50
     monkeypatch.setattr("shutil.get_terminal_size", lambda fallback: (200, 24))
-    width = m._get_progress_bar_width()
+    width = display._get_progress_bar_width()
     assert width == 50  # 200 * 0.4 = 80, clamped to max 50
 
 
 # Case 17: countdown_timer and render_progress_bar use dynamic width helper
 def test_progress_functions_use_dynamic_width(monkeypatch):
     """Verify that progress functions call the width helper."""
-    m = reload_main_with_env(monkeypatch, no_color=None, isatty=True)
+    reload_main_with_env(monkeypatch, no_color=None, isatty=True)
     mock_stderr = MagicMock()
     monkeypatch.setattr(sys, "stderr", mock_stderr)
 
@@ -717,8 +723,8 @@ def test_progress_functions_use_dynamic_width(monkeypatch):
     monkeypatch.setattr("shutil.get_terminal_size", lambda fallback: (120, 24))
 
     # Test render_progress_bar uses dynamic width
-    m.render_progress_bar(5, 10, "Test")
-    width_120 = m._get_progress_bar_width()  # Should be 48 (120 * 0.4)
+    display.render_progress_bar(5, 10, "Test")
+    width_120 = display._get_progress_bar_width()  # Should be 48 (120 * 0.4)
     assert width_120 == 48
 
     # Check that the progress bar output reflects the dynamic width
@@ -803,56 +809,56 @@ def test_validate_folder_data_structure(monkeypatch):
     # 1. Invalid 'rules' type (string instead of list)
     invalid_rules = valid_base.copy()
     invalid_rules["rules"] = "not_a_list"
-    assert m.validate_folder_data(invalid_rules, "url") is False
+    assert validation.validate_folder_data(invalid_rules, "url") is False
     assert "rules" in str(mock_log.error.call_args)
     mock_log.reset_mock()
 
     # 2. Invalid 'rule_groups' type (string instead of list)
     invalid_rg_type = valid_base.copy()
     invalid_rg_type["rule_groups"] = "not_a_list"
-    assert m.validate_folder_data(invalid_rg_type, "url") is False
+    assert validation.validate_folder_data(invalid_rg_type, "url") is False
     assert "rule_groups" in str(mock_log.error.call_args)
     mock_log.reset_mock()
 
     # 3. Invalid 'rule_groups' content (list of strings instead of dicts)
     invalid_rg_content = valid_base.copy()
     invalid_rg_content["rule_groups"] = ["not_a_dict"]
-    assert m.validate_folder_data(invalid_rg_content, "url") is False
+    assert validation.validate_folder_data(invalid_rg_content, "url") is False
     assert "must be an object" in str(mock_log.error.call_args)
     mock_log.reset_mock()
 
     # 4. Invalid 'rules' inside 'rule_groups'
     invalid_rg_rules = valid_base.copy()
     invalid_rg_rules["rule_groups"] = [{"rules": "not_a_list"}]
-    assert m.validate_folder_data(invalid_rg_rules, "url") is False
+    assert validation.validate_folder_data(invalid_rg_rules, "url") is False
     assert "must be a list" in str(mock_log.error.call_args)
     mock_log.reset_mock()
 
     # 5. Valid cases
     valid_rules = valid_base.copy()
     valid_rules["rules"] = [{"PK": "rule1"}]
-    assert m.validate_folder_data(valid_rules, "url") is True
+    assert validation.validate_folder_data(valid_rules, "url") is True
 
     valid_rg = valid_base.copy()
     valid_rg["rule_groups"] = [{"rules": [{"PK": "rule1"}]}]
-    assert m.validate_folder_data(valid_rg, "url") is True
+    assert validation.validate_folder_data(valid_rg, "url") is True
 
 
 def test_is_valid_profile_id_format(monkeypatch):
-    m = reload_main_with_env(monkeypatch)
+    reload_main_with_env(monkeypatch)
     # Valid IDs
-    assert m.is_valid_profile_id_format("12345abc") is True
-    assert m.is_valid_profile_id_format("my_profile-123") is True
+    assert validation.is_valid_profile_id_format("12345abc") is True
+    assert validation.is_valid_profile_id_format("my_profile-123") is True
 
     # Invalid: Contains null byte
-    assert m.is_valid_profile_id_format("123\x00456") is False
+    assert validation.is_valid_profile_id_format("123\x00456") is False
 
     # Invalid: Characters not in PROFILE_ID_PATTERN
-    assert m.is_valid_profile_id_format("profile.123") is False
-    assert m.is_valid_profile_id_format("profile/123") is False
-    assert m.is_valid_profile_id_format("profile space") is False
-    assert m.is_valid_profile_id_format("profile@123") is False
+    assert validation.is_valid_profile_id_format("profile.123") is False
+    assert validation.is_valid_profile_id_format("profile/123") is False
+    assert validation.is_valid_profile_id_format("profile space") is False
+    assert validation.is_valid_profile_id_format("profile@123") is False
 
     # Invalid: Exceeds MAX_PROFILE_ID_LENGTH (64)
     long_id = "a" * 65
-    assert m.is_valid_profile_id_format(long_id) is False
+    assert validation.is_valid_profile_id_format(long_id) is False
