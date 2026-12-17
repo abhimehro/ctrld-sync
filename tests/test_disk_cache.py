@@ -12,6 +12,7 @@ This module verifies:
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -496,21 +497,33 @@ class TestDiskCache(unittest.TestCase):
 
     def test_main_injects_sanitize_for_log_into_cache(self):
         """After importing main, cache._sanitize_fn must be validation.sanitize_for_log."""
-        import sys
-
-        saved_main = sys.modules.pop("main", None)
-        original_sanitize = cache._sanitize_fn
-        try:
-            cache._sanitize_fn = repr
-            import main  # noqa: F401
-
-            self.assertIs(cache._sanitize_fn, validation.sanitize_for_log)
-        finally:
-            cache._sanitize_fn = original_sanitize
-            if saved_main is not None:
-                sys.modules["main"] = saved_main
-            else:
-                sys.modules.pop("main", None)
+        repo_root = Path(__file__).resolve().parents[1]
+        probe = f"""
+import sys
+sys.path.insert(0, {str(repo_root)!r})
+import cache
+import validation
+if cache._sanitize_fn is not repr:
+    raise SystemExit(f"expected repr default, got {{cache._sanitize_fn!r}}")
+import main  # noqa: F401
+if cache._sanitize_fn is not validation.sanitize_for_log:
+    raise SystemExit(
+        "expected sanitize_for_log after main import, got "
+        f"{{cache._sanitize_fn!r}}"
+    )
+"""
+        completed = subprocess.run(
+            [sys.executable, "-c", probe],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            0,
+            completed.returncode,
+            (completed.stdout or "") + (completed.stderr or ""),
+        )
 
     def test_injected_sanitizer_redacts_token(self):
         """When validation.sanitize_for_log is injected, TOKEN values must be redacted."""
