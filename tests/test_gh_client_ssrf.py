@@ -18,15 +18,14 @@ import validation
 @pytest.fixture(autouse=True)
 def _clear_state(_default_test_blocklist_allowlist):
     """Reset allowlist to production defaults and clear all caches between SSRF tests."""
-    import main
 
-    main.set_allowed_blocklist_domains(None)
+    validation.set_allowed_blocklist_domains(None)
     gh_client._cache.clear()
     cache._disk_cache.clear()
     validation.validate_folder_url.cache_clear()
     validation.validate_hostname.cache_clear()
     yield
-    main.set_allowed_blocklist_domains(None)
+    validation.set_allowed_blocklist_domains(None)
     gh_client._cache.clear()
     cache._disk_cache.clear()
     validation.validate_folder_url.cache_clear()

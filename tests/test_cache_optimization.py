@@ -16,16 +16,17 @@ from unittest.mock import MagicMock, patch
 # Add root to path to import main
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import main
+import gh_client
 import sync
+import validation
 
 
 class TestCacheOptimization(unittest.TestCase):
     def setUp(self):
         """Clear cache and validation cache before each test."""
-        main._cache.clear()
-        main.validate_folder_url.cache_clear()
-        main.validate_hostname.cache_clear()
+        gh_client._cache.clear()
+        validation.validate_folder_url.cache_clear()
+        validation.validate_hostname.cache_clear()
         # Bypass gh_client's SSRF gate so these cache/HTTP behavior tests stay
         # deterministic and do not hit DNS for https://example.com URLs.
         self._validate_patch = patch("gh_client.validate_folder_url", return_value=True)
@@ -34,9 +35,9 @@ class TestCacheOptimization(unittest.TestCase):
     def tearDown(self):
         """Clean up after each test."""
         self._validate_patch.stop()
-        main._cache.clear()
-        main.validate_folder_url.cache_clear()
-        main.validate_hostname.cache_clear()
+        gh_client._cache.clear()
+        validation.validate_folder_url.cache_clear()
+        validation.validate_hostname.cache_clear()
 
     def test_cached_url_avoids_network_but_validates_schema(self):
         """A memory-cache hit must still pass folder-data validation."""
@@ -44,16 +45,16 @@ class TestCacheOptimization(unittest.TestCase):
         test_data = {"group": {"group": "Test Folder"}, "domains": ["example.com"]}
 
         # Pre-populate cache
-        with main._cache_lock:
-            main._cache[test_url] = test_data
+        with gh_client._cache_lock:
+            gh_client._cache[test_url] = test_data
 
         with (
             patch("gh_client._gh.stream") as mock_stream,
             patch(
-                "gh_client.validate_folder_data", wraps=main.validate_folder_data
+                "gh_client.validate_folder_data", wraps=validation.validate_folder_data
             ) as mock_validate_data,
         ):
-            result = main.fetch_folder_data(test_url)
+            result = gh_client.fetch_folder_data(test_url)
 
         mock_stream.assert_not_called()
         mock_validate_data.assert_called_once_with(test_data, test_url)
@@ -67,7 +68,7 @@ class TestCacheOptimization(unittest.TestCase):
         required for non-cached URLs.
         """
         test_url = "https://example.com/test.json"
-        from main import FolderData
+        from models import FolderData
 
         test_data: FolderData = {
             "group": {"group": "Test Folder"},
@@ -75,7 +76,7 @@ class TestCacheOptimization(unittest.TestCase):
         }
 
         # Ensure URL is NOT in cache
-        self.assertNotIn(test_url, main._cache)
+        self.assertNotIn(test_url, gh_client._cache)
 
         with (
             patch(
@@ -92,7 +93,7 @@ class TestCacheOptimization(unittest.TestCase):
     def test_fetch_if_valid_revalidates_cached_data(self):
         """The planning fetch path validates data populated by warm_up_cache."""
         test_url = "https://example.com/test.json"
-        from main import FolderData
+        from models import FolderData
 
         test_data: FolderData = {
             "group": {"group": "Test Folder"},
@@ -100,14 +101,14 @@ class TestCacheOptimization(unittest.TestCase):
         }
 
         # Pre-populate cache to simulate warm_up_cache
-        with main._cache_lock:
-            main._cache[test_url] = test_data  # type: ignore[assignment]
+        with gh_client._cache_lock:
+            gh_client._cache[test_url] = test_data  # type: ignore[assignment]
 
         with (
             patch("sync.plan.sync.validate_folder_url", return_value=True),
             patch("gh_client._gh.stream") as mock_stream,
             patch(
-                "gh_client.validate_folder_data", wraps=main.validate_folder_data
+                "gh_client.validate_folder_data", wraps=validation.validate_folder_data
             ) as mock_validate_data,
         ):
             result = sync.plan._fetch_all_folder_data([test_url])
@@ -128,7 +129,7 @@ class TestCacheOptimization(unittest.TestCase):
 
         class FetchTracker:
             """Track fetch count using a class to avoid closure issues.
-            Uses a separate lock from main._cache_lock to avoid any potential
+            Uses a separate lock from gh_client._cache_lock to avoid any potential
             ordering issues with the test's mock patches and actual cache operations."""
 
             def __init__(self):
@@ -165,12 +166,12 @@ class TestCacheOptimization(unittest.TestCase):
 
         def fetch_data():
             try:
-                data = main._gh_get(test_url)
+                data = gh_client._gh_get(test_url)
                 results.append(data)
             except Exception as e:
                 errors.append(e)
 
-        with patch.object(main._gh, "stream", side_effect=mock_stream_get):
+        with patch.object(gh_client._gh, "stream", side_effect=mock_stream_get):
             # Spawn multiple threads to fetch the same URL concurrently
             threads = []
             for _ in range(5):
