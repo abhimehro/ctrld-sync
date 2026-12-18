@@ -19,25 +19,27 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import gh_client
+import validation
+
 # Add root to path to import main
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import cache
-import main
 
 
 class TestDiskCache(unittest.TestCase):
     def setUp(self):
         """Set up test fixtures."""
         # Clear in-memory caches
-        main._cache.clear()
-        main._disk_cache.clear()
-        main.validate_folder_url.cache_clear()
-        main.validate_hostname.cache_clear()
-        # Reset stats in-place so both cache._cache_stats and main._cache_stats
+        gh_client._cache.clear()
+        cache._disk_cache.clear()
+        validation.validate_folder_url.cache_clear()
+        validation.validate_hostname.cache_clear()
+        # Reset stats in-place so both gh_client._cache_stats and gh_client._cache_stats
         # (which are the same dict) reflect fresh zeroes.
-        cache._cache_stats.clear()
-        cache._cache_stats.update(
+        gh_client._cache_stats.clear()
+        gh_client._cache_stats.update(
             {"hits": 0, "misses": 0, "validations": 0, "errors": 0}
         )
 
@@ -53,12 +55,12 @@ class TestDiskCache(unittest.TestCase):
         """Clean up after each test."""
         self._validate_patch.stop()
 
-        main._cache.clear()
-        main._disk_cache.clear()
-        main.validate_folder_url.cache_clear()
-        main.validate_hostname.cache_clear()
-        cache._cache_stats.clear()
-        cache._cache_stats.update(
+        gh_client._cache.clear()
+        cache._disk_cache.clear()
+        validation.validate_folder_url.cache_clear()
+        validation.validate_hostname.cache_clear()
+        gh_client._cache_stats.clear()
+        gh_client._cache_stats.update(
             {"hits": 0, "misses": 0, "validations": 0, "errors": 0}
         )
 
@@ -75,13 +77,13 @@ class TestDiskCache(unittest.TestCase):
                 # Without XDG_CACHE_HOME
                 if "XDG_CACHE_HOME" in os.environ:
                     del os.environ["XDG_CACHE_HOME"]
-                cache_dir = main.get_cache_dir()
+                cache_dir = cache.get_cache_dir()
                 self.assertEqual(cache_dir, Path.home() / ".cache" / "ctrld-sync")
 
     def test_get_cache_dir_macos(self):
         """Test that cache directory is correct on macOS."""
         with patch("platform.system", return_value="Darwin"):
-            cache_dir = main.get_cache_dir()
+            cache_dir = cache.get_cache_dir()
             self.assertEqual(
                 cache_dir, Path.home() / "Library" / "Caches" / "ctrld-sync"
             )
@@ -92,7 +94,7 @@ class TestDiskCache(unittest.TestCase):
             patch("platform.system", return_value="Windows"),
             patch.dict(os.environ, {"LOCALAPPDATA": r"C:\Users\Test\AppData\Local"}),
         ):
-            cache_dir = main.get_cache_dir()
+            cache_dir = cache.get_cache_dir()
             # Use string comparison to avoid path separator differences
             expected = Path(r"C:\Users\Test\AppData\Local") / "ctrld-sync" / "cache"
             self.assertEqual(cache_dir, expected)
@@ -102,11 +104,11 @@ class TestDiskCache(unittest.TestCase):
         with patch(
             "cache.get_cache_dir", return_value=Path(self.temp_dir) / "nonexistent"
         ):
-            main.load_disk_cache()
+            cache.load_disk_cache()
 
         # Should have empty cache, no errors
-        self.assertEqual(len(main._disk_cache), 0)
-        self.assertEqual(cache._cache_stats["errors"], 0)
+        self.assertEqual(len(cache._disk_cache), 0)
+        self.assertEqual(gh_client._cache_stats["errors"], 0)
 
     def test_load_disk_cache_valid_file(self):
         """Test loading cache from valid cache file."""
@@ -128,12 +130,12 @@ class TestDiskCache(unittest.TestCase):
             json.dump(test_cache, f)
 
         with patch("cache.get_cache_dir", return_value=cache_dir):
-            main.load_disk_cache()
+            cache.load_disk_cache()
 
         # Should have loaded cache
-        self.assertEqual(len(main._disk_cache), 1)
-        self.assertIn("https://example.com/list1.json", main._disk_cache)
-        self.assertEqual(cache._cache_stats["errors"], 0)
+        self.assertEqual(len(cache._disk_cache), 1)
+        self.assertIn("https://example.com/list1.json", cache._disk_cache)
+        self.assertEqual(gh_client._cache_stats["errors"], 0)
 
     def test_load_disk_cache_corrupted_json(self):
         """Test graceful handling of corrupted cache file."""
@@ -146,11 +148,11 @@ class TestDiskCache(unittest.TestCase):
             f.write("{ invalid json }")
 
         with patch("cache.get_cache_dir", return_value=cache_dir):
-            main.load_disk_cache()
+            cache.load_disk_cache()
 
         # Should have empty cache but not crash
-        self.assertEqual(len(main._disk_cache), 0)
-        self.assertEqual(cache._cache_stats["errors"], 1)
+        self.assertEqual(len(cache._disk_cache), 0)
+        self.assertEqual(gh_client._cache_stats["errors"], 1)
 
     def test_load_disk_cache_invalid_format(self):
         """Test graceful handling of invalid cache format."""
@@ -163,10 +165,10 @@ class TestDiskCache(unittest.TestCase):
             json.dump(["not", "a", "dict"], f)
 
         with patch("cache.get_cache_dir", return_value=cache_dir):
-            main.load_disk_cache()
+            cache.load_disk_cache()
 
         # Should have empty cache but not crash
-        self.assertEqual(len(main._disk_cache), 0)
+        self.assertEqual(len(cache._disk_cache), 0)
         # No error increment because it's just a warning
 
     def test_save_disk_cache(self):
@@ -174,7 +176,7 @@ class TestDiskCache(unittest.TestCase):
         cache_dir = Path(self.temp_dir)
 
         # Populate cache
-        main._disk_cache["https://example.com/test.json"] = {
+        cache._disk_cache["https://example.com/test.json"] = {
             "data": {"group": {"group": "Test"}, "domains": ["test.com"]},
             "etag": "xyz789",
             "last_modified": None,
@@ -183,7 +185,7 @@ class TestDiskCache(unittest.TestCase):
         }
 
         with patch("cache.get_cache_dir", return_value=cache_dir):
-            main.save_disk_cache()
+            cache.save_disk_cache()
 
         # Verify file was created
         cache_file = cache_dir / "blocklists.json"
@@ -201,7 +203,7 @@ class TestDiskCache(unittest.TestCase):
         """Test that cache saving uses atomic write (temp file + rename)."""
         cache_dir = Path(self.temp_dir)
 
-        main._disk_cache["https://example.com/test.json"] = {
+        cache._disk_cache["https://example.com/test.json"] = {
             "data": {"group": {"group": "Test"}, "domains": ["test.com"]},
             "etag": "test",
             "last_modified": None,
@@ -210,7 +212,7 @@ class TestDiskCache(unittest.TestCase):
         }
 
         with patch("cache.get_cache_dir", return_value=cache_dir):
-            main.save_disk_cache()
+            cache.save_disk_cache()
 
         # Verify temp file is gone (was renamed)
         temp_file = cache_dir / "blocklists.tmp"
@@ -225,9 +227,9 @@ class TestDiskCache(unittest.TestCase):
         test_url = "https://example.com/test.json"
         test_data = {"group": {"group": "Test"}, "domains": ["example.com"]}
 
-        # Reset stats in-place so cache._cache_stats (the live dict) is zeroed.
-        cache._cache_stats.clear()
-        cache._cache_stats.update(
+        # Reset stats in-place so gh_client._cache_stats (the live dict) is zeroed.
+        gh_client._cache_stats.clear()
+        gh_client._cache_stats.update(
             {"hits": 0, "misses": 0, "validations": 0, "errors": 0}
         )
 
@@ -246,16 +248,16 @@ class TestDiskCache(unittest.TestCase):
             mock_response.__exit__ = MagicMock(return_value=False)
             return mock_response
 
-        with patch.object(main._gh, "stream", side_effect=mock_stream):
+        with patch.object(gh_client._gh, "stream", side_effect=mock_stream):
             # First fetch - should be a miss
-            main._gh_get(test_url)
-            self.assertEqual(main._cache_stats["misses"], 1)
-            self.assertEqual(main._cache_stats["hits"], 0)
+            gh_client._gh_get(test_url)
+            self.assertEqual(gh_client._cache_stats["misses"], 1)
+            self.assertEqual(gh_client._cache_stats["hits"], 0)
 
             # Second fetch - should be a hit (in-memory cache)
-            main._gh_get(test_url)
-            self.assertEqual(main._cache_stats["hits"], 1)
-            self.assertEqual(main._cache_stats["misses"], 1)
+            gh_client._gh_get(test_url)
+            self.assertEqual(gh_client._cache_stats["hits"], 1)
+            self.assertEqual(gh_client._cache_stats["misses"], 1)
 
     def test_conditional_request_with_etag(self):
         """Test that conditional requests use ETag from disk cache."""
@@ -263,7 +265,7 @@ class TestDiskCache(unittest.TestCase):
         test_data = {"group": {"group": "Test"}, "domains": ["example.com"]}
 
         # Pre-populate disk cache with ETag
-        main._disk_cache[test_url] = {
+        cache._disk_cache[test_url] = {
             "data": test_data,
             "etag": "abc123",
             "last_modified": None,
@@ -285,14 +287,14 @@ class TestDiskCache(unittest.TestCase):
             mock_response.__exit__ = MagicMock(return_value=False)
             return mock_response
 
-        with patch.object(main._gh, "stream", side_effect=mock_stream):
-            result = main._gh_get(test_url)
+        with patch.object(gh_client._gh, "stream", side_effect=mock_stream):
+            result = gh_client._gh_get(test_url)
 
             # Should return cached data
             self.assertEqual(result, test_data)
             # Should count as validation, not miss
-            self.assertEqual(main._cache_stats["validations"], 1)
-            self.assertEqual(main._cache_stats["misses"], 0)
+            self.assertEqual(gh_client._cache_stats["validations"], 1)
+            self.assertEqual(gh_client._cache_stats["misses"], 0)
 
     def test_conditional_request_with_last_modified(self):
         """Test that conditional requests use Last-Modified from disk cache."""
@@ -300,7 +302,7 @@ class TestDiskCache(unittest.TestCase):
         test_data = {"group": {"group": "Test"}, "domains": ["example.com"]}
 
         # Pre-populate disk cache with Last-Modified
-        main._disk_cache[test_url] = {
+        cache._disk_cache[test_url] = {
             "data": test_data,
             "etag": None,
             "last_modified": "Mon, 01 Jan 2024 00:00:00 GMT",
@@ -324,13 +326,13 @@ class TestDiskCache(unittest.TestCase):
             mock_response.__exit__ = MagicMock(return_value=False)
             return mock_response
 
-        with patch.object(main._gh, "stream", side_effect=mock_stream):
-            result = main._gh_get(test_url)
+        with patch.object(gh_client._gh, "stream", side_effect=mock_stream):
+            result = gh_client._gh_get(test_url)
 
             # Should return cached data
             self.assertEqual(result, test_data)
             # Should count as validation
-            self.assertEqual(main._cache_stats["validations"], 1)
+            self.assertEqual(gh_client._cache_stats["validations"], 1)
 
     def test_ttl_within_ttl_returns_disk_cache_without_request(self):
         """Test that disk cache entries within TTL are returned without an HTTP request."""
@@ -338,7 +340,7 @@ class TestDiskCache(unittest.TestCase):
         test_data = {"group": {"group": "Test"}, "domains": ["example.com"]}
 
         # Pre-populate disk cache with a recent last_validated timestamp (within TTL)
-        main._disk_cache[test_url] = {
+        cache._disk_cache[test_url] = {
             "data": test_data,
             "etag": "fresh123",
             "last_modified": None,
@@ -357,17 +359,17 @@ class TestDiskCache(unittest.TestCase):
             mock_response.__exit__ = MagicMock(return_value=False)
             return mock_response
 
-        with patch.object(main._gh, "stream", side_effect=mock_stream):
-            result = main._gh_get(test_url)
+        with patch.object(gh_client._gh, "stream", side_effect=mock_stream):
+            result = gh_client._gh_get(test_url)
 
         # HTTP should NOT have been called (within TTL)
         self.assertEqual(len(http_called), 0)
         # Result should be the cached data
         self.assertEqual(result, test_data)
         # Should count as a hit
-        self.assertEqual(main._cache_stats["hits"], 1)
-        self.assertEqual(main._cache_stats["misses"], 0)
-        self.assertEqual(main._cache_stats["validations"], 0)
+        self.assertEqual(gh_client._cache_stats["hits"], 1)
+        self.assertEqual(gh_client._cache_stats["misses"], 0)
+        self.assertEqual(gh_client._cache_stats["validations"], 0)
 
     def test_ttl_expired_sends_conditional_request(self):
         """Test that disk cache entries beyond TTL trigger a conditional HTTP request."""
@@ -375,7 +377,7 @@ class TestDiskCache(unittest.TestCase):
         test_data = {"group": {"group": "Test"}, "domains": ["example.com"]}
 
         # Pre-populate disk cache with an old last_validated (beyond TTL)
-        main._disk_cache[test_url] = {
+        cache._disk_cache[test_url] = {
             "data": test_data,
             "etag": "stale123",
             "last_modified": None,
@@ -394,14 +396,14 @@ class TestDiskCache(unittest.TestCase):
             mock_response.__exit__ = MagicMock(return_value=False)
             return mock_response
 
-        with patch.object(main._gh, "stream", side_effect=mock_stream):
-            result = main._gh_get(test_url)
+        with patch.object(gh_client._gh, "stream", side_effect=mock_stream):
+            result = gh_client._gh_get(test_url)
 
         # Should return cached data (304 response)
         self.assertEqual(result, test_data)
         # Should count as validation (conditional request)
-        self.assertEqual(main._cache_stats["validations"], 1)
-        self.assertEqual(main._cache_stats["hits"], 0)
+        self.assertEqual(gh_client._cache_stats["validations"], 1)
+        self.assertEqual(gh_client._cache_stats["hits"], 0)
 
     def test_clear_cache_deletes_file(self):
         """Test that --clear-cache deletes the cache file."""
@@ -413,7 +415,7 @@ class TestDiskCache(unittest.TestCase):
         self.assertTrue(cache_file.exists())
 
         # Populate in-memory disk cache
-        main._disk_cache["https://example.com/test.json"] = {
+        cache._disk_cache["https://example.com/test.json"] = {
             "data": {},
             "etag": None,
             "last_modified": None,
@@ -425,12 +427,12 @@ class TestDiskCache(unittest.TestCase):
             # Simulate --clear-cache logic
             if cache_file.exists():
                 cache_file.unlink()
-            main._disk_cache.clear()
+            cache._disk_cache.clear()
 
         # Cache file should be gone
         self.assertFalse(cache_file.exists())
         # In-memory disk cache should be empty
-        self.assertEqual(len(main._disk_cache), 0)
+        self.assertEqual(len(cache._disk_cache), 0)
 
     # ---------------------------------------------------------------------- #
     # Tests for _sanitize_fn injection pattern (Option A from issue #536)
@@ -494,14 +496,14 @@ class TestDiskCache(unittest.TestCase):
             cache._sanitize_fn = original
 
     def test_main_injects_sanitize_for_log_into_cache(self):
-        """After importing main, cache._sanitize_fn must be main.sanitize_for_log."""
-        self.assertIs(cache._sanitize_fn, main.sanitize_for_log)
+        """After importing main, cache._sanitize_fn must be validation.sanitize_for_log."""
+        self.assertIs(cache._sanitize_fn, validation.sanitize_for_log)
 
     def test_injected_sanitizer_redacts_token(self):
-        """When main.sanitize_for_log is injected, TOKEN values must be redacted."""
+        """When validation.sanitize_for_log is injected, TOKEN values must be redacted."""
         original = cache._sanitize_fn
         try:
-            cache._sanitize_fn = main.sanitize_for_log
+            cache._sanitize_fn = validation.sanitize_for_log
             # Patch the TOKEN that sanitize_for_log reads so redaction fires.
             import main as _main
 
@@ -533,10 +535,10 @@ if __name__ == "__main__":
             os.symlink("target_secret", temp_file)
 
         # Add some data to the cache
-        main._disk_cache["test_url"] = {"data": "test_data"}
+        cache._disk_cache["test_url"] = {"data": "test_data"}
 
         with patch("cache.get_cache_dir", return_value=cache_dir):
-            main.save_disk_cache()
+            cache.save_disk_cache()
 
         # The cache should be saved successfully
         self.assertTrue(cache_file.exists())

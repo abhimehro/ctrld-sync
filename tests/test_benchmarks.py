@@ -3,6 +3,9 @@ import sys
 
 import pytest
 
+import validation
+from main import is_valid_rule
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import httpx
 
@@ -12,7 +15,7 @@ import main
 # Benchmark pre-compiled regex validation (already optimized per discussion #219)
 def test_is_valid_rule_benchmark(benchmark):
     """Regex-heavy rule validation should stay under 1ms per call."""
-    result = benchmark(main.is_valid_rule, "example.com")
+    result = benchmark(is_valid_rule, "example.com")
     assert result is True
 
 
@@ -26,8 +29,8 @@ def test_benchmark_validate_hostname(benchmark):
     """
     # Clear lru_cache once so this benchmark starts from a known state; subsequent
     # iterations within pytest-benchmark will run with a warm cache.
-    main.validate_hostname.cache_clear()
-    result = benchmark(main.validate_hostname, "8.8.8.8")
+    validation.validate_hostname.cache_clear()
+    result = benchmark(validation.validate_hostname, "8.8.8.8")
     assert result is True  # Global IP is accepted
 
 
@@ -35,7 +38,7 @@ def test_benchmark_validate_hostname(benchmark):
 def test_benchmark_sanitize_for_log(benchmark):
     """Log sanitization should handle typical URLs with sensitive params under 1ms per call."""
     url = "https://api.controld.com/profiles?token=supersecret&key=abc123"
-    result = benchmark(main.sanitize_for_log, url)
+    result = benchmark(validation.sanitize_for_log, url)
     assert "supersecret" not in result
     assert "abc123" not in result
 
