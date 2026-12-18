@@ -209,6 +209,58 @@ def _sanitize_http_status_error(e: httpx.HTTPStatusError) -> httpx.HTTPStatusErr
     )
 
 
+def _check_disk_cache(url: str) -> tuple[dict[str, Any] | None, bool]:
+    """Return ``(cached_entry, within_ttl)`` for the URL's disk-cache entry.
+
+    ``within_ttl`` is True only when an entry exists and was validated less
+    than ``CACHE_TTL_SECONDS`` ago, so it can be served without any request.
+    """
+    cached_entry = _disk_cache.get(url)
+    if not cached_entry:
+        return None, False
+    last_validated = cached_entry.get("last_validated", 0)
+    return cached_entry, time.time() - last_validated < CACHE_TTL_SECONDS
+
+
+def _fetch_remote_data(
+    url: str, headers: dict[str, str], cached_entry: dict[str, Any] | None
+) -> dict:
+    """Fetch (or revalidate) remote data and publish it to the memory cache."""
+    # Explicitly let HTTPError propagate (no need to catch just to re-raise)
+    try:
+        _count_blocklist_fetch()
+        with _gh.stream("GET", url, headers=headers) as r:
+            # Handle 304 Not Modified - cached data is still valid
+            if r.status_code == 304:
+                if cached_entry and "data" in cached_entry:
+                    return _handle_304_with_data(url, cached_entry)
+
+                # Shouldn't happen, but handle gracefully
+                log.warning(
+                    f"Got 304 but no cached data for {sanitize_for_log(url)}, re-fetching"
+                )
+                _cache_stats["errors"] += 1
+                # Close the original streaming response before retrying
+                r.close()
+                # Retry without conditional headers using streaming again so that
+                # MAX_RESPONSE_SIZE and related protections still apply. The
+                # result falls through to the double-checked locking below so
+                # this path warms the memory cache like a normal 200.
+                data = _fetch_unconditional(url, {})
+            else:
+                r.raise_for_status()
+                data = _parse_and_cache_response(url, r)
+    except httpx.HTTPStatusError as e:
+        # Re-raise with sanitized exception to prevent data leakage
+        raise _sanitize_http_status_error(e) from None
+
+    # Double-checked locking: Check again after fetch to avoid duplicate fetches
+    # If another thread already cached it while we were fetching, use theirs
+    # for consistency (return _cache[url] instead of data to ensure single source of truth)
+    with _cache_lock:
+        return _cache.setdefault(url, data)
+
+
 def _gh_get(url: str) -> dict:
     """
     Fetch blocklist data from URL with HTTP cache header support.
@@ -229,50 +281,18 @@ def _gh_get(url: str) -> dict:
         return cached
 
     # Check disk cache for TTL-based hit or conditional request headers
-    headers: dict[str, str] = {}
-    cached_entry = _disk_cache.get(url)
-    if cached_entry:
-        last_validated = cached_entry.get("last_validated", 0)
-        if time.time() - last_validated < CACHE_TTL_SECONDS:
-            # Within TTL: return cached data directly without any HTTP request
-            return _serve_disk_ttl_hit(url, cached_entry)
-        # Beyond TTL: send conditional request using cached ETag/Last-Modified
-        # Server returns 304 if content hasn't changed
-        # NOTE: Cached values may be None if the server didn't send these headers.
-        headers = _build_conditional_headers(cached_entry)
+    cached_entry, within_ttl = _check_disk_cache(url)
+    if cached_entry is not None and within_ttl:
+        # Within TTL: return cached data directly without any HTTP request
+        return _serve_disk_ttl_hit(url, cached_entry)
+
+    # Beyond TTL: send conditional request using cached ETag/Last-Modified
+    # Server returns 304 if content hasn't changed
+    # NOTE: Cached values may be None if the server didn't send these headers.
+    headers = _build_conditional_headers(cached_entry) if cached_entry else {}
 
     # Fetch data (or validate cache)
-    # Explicitly let HTTPError propagate (no need to catch just to re-raise)
-    try:
-        _count_blocklist_fetch()
-        with _gh.stream("GET", url, headers=headers) as r:
-            # Handle 304 Not Modified - cached data is still valid
-            if r.status_code == 304:
-                if cached_entry and "data" in cached_entry:
-                    return _handle_304_with_data(url, cached_entry)
-
-                # Shouldn't happen, but handle gracefully
-                log.warning(
-                    f"Got 304 but no cached data for {sanitize_for_log(url)}, re-fetching"
-                )
-                _cache_stats["errors"] += 1
-                # Close the original streaming response before retrying
-                r.close()
-                # Retry without conditional headers using streaming again so that
-                # MAX_RESPONSE_SIZE and related protections still apply.
-                return _fetch_unconditional(url, {})
-
-            r.raise_for_status()
-            data = _parse_and_cache_response(url, r)
-    except httpx.HTTPStatusError as e:
-        # Re-raise with sanitized exception to prevent data leakage
-        raise _sanitize_http_status_error(e) from None
-
-    # Double-checked locking: Check again after fetch to avoid duplicate fetches
-    # If another thread already cached it while we were fetching, use theirs
-    # for consistency (return _cache[url] instead of data to ensure single source of truth)
-    with _cache_lock:
-        return _cache.setdefault(url, data)
+    return _fetch_remote_data(url, headers, cached_entry)
 
 
 def fetch_folder_data(url: str) -> FolderData:
