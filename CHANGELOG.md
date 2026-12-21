@@ -16,15 +16,18 @@
 
 **Closed issues:**
 
+- Daily QA & Agentic Review — 2026-12-16 [\#1526](https://github.com/abhimehro/ctrld-sync/issues/1526)
 - Daily QA & Agentic Review — 2026-12-06 [\#1469](https://github.com/abhimehro/ctrld-sync/issues/1469)
 - \[repo-automation\] Weekly Retrospective - 2026-11-29 [\#1451](https://github.com/abhimehro/ctrld-sync/issues/1451)
 - Daily QA & Agentic Review — 2026-11-15 [\#1421](https://github.com/abhimehro/ctrld-sync/issues/1421)
+- \[repo-automation\] Weekly Retrospective - 2026-11-15 [\#1420](https://github.com/abhimehro/ctrld-sync/issues/1420)
 - Daily QA & Agentic Review — 2026-11-14 [\#1419](https://github.com/abhimehro/ctrld-sync/issues/1419)
 - Daily QA & Agentic Review — 2026-11-13 [\#1416](https://github.com/abhimehro/ctrld-sync/issues/1416)
 - Daily QA & Agentic Review — 2026-11-12 [\#1413](https://github.com/abhimehro/ctrld-sync/issues/1413)
 - Daily QA & Agentic Review — 2026-11-11 [\#1410](https://github.com/abhimehro/ctrld-sync/issues/1410)
 - Daily QA & Agentic Review — 2026-11-10 [\#1402](https://github.com/abhimehro/ctrld-sync/issues/1402)
 - Daily QA & Agentic Review — 2026-11-09 [\#1400](https://github.com/abhimehro/ctrld-sync/issues/1400)
+- \[repo-automation\] Weekly Retrospective - 2026-11-08 [\#1398](https://github.com/abhimehro/ctrld-sync/issues/1398)
 - Daily QA & Agentic Review — 2026-11-05 [\#1392](https://github.com/abhimehro/ctrld-sync/issues/1392)
 - Daily QA & Agentic Review — 2026-11-04 [\#1390](https://github.com/abhimehro/ctrld-sync/issues/1390)
 - Daily QA & Agentic Review — 2026-11-03 [\#1389](https://github.com/abhimehro/ctrld-sync/issues/1389)
@@ -67,6 +70,7 @@
 - Daily QA & Agentic Review — 2026-10-02 [\#1304](https://github.com/abhimehro/ctrld-sync/issues/1304)
 - Daily QA & Agentic Review — 2026-10-01 [\#1299](https://github.com/abhimehro/ctrld-sync/issues/1299)
 - Daily QA & Agentic Review — 2026-09-30 [\#1298](https://github.com/abhimehro/ctrld-sync/issues/1298)
+- \[pr-sweep\] Review actions/ai-inference v2.1.1 -\> v3 major bump: \#1204 [\#1297](https://github.com/abhimehro/ctrld-sync/issues/1297)
 - \[pr-sweep\] Review gh-aw setup-cli v0.87.10 -\> v0.89.17 \(mutable tag\) bump: \#1270 [\#1296](https://github.com/abhimehro/ctrld-sync/issues/1296)
 - \[pr-sweep\] Review github/gh-aw/actions/setup 0.89.14 -\> 0.89.17 bump: \#1271 [\#1295](https://github.com/abhimehro/ctrld-sync/issues/1295)
 - \[pr-sweep\] Review github/codeql-action/upload-sarif 4.38.0 -\> 4.38.1 bump: \#1272 [\#1294](https://github.com/abhimehro/ctrld-sync/issues/1294)
@@ -185,7 +189,10 @@
 
 **Merged pull requests:**
 
+- ci: pin github\_changelog\_generator to 1.18.1 and restore CHANGELOG.md [\#1508](https://github.com/abhimehro/ctrld-sync/pull/1508) ([abhimehro](https://github.com/abhimehro))
+- test\(config\): guard YAML merge-key precedence before pyyaml 6.0.4 \(recovers \#1450 review\) [\#1503](https://github.com/abhimehro/ctrld-sync/pull/1503) ([abhimehro](https://github.com/abhimehro))
 - chore: nightly audit — trim narrating comments \(1215\) [\#1488](https://github.com/abhimehro/ctrld-sync/pull/1488) ([abhimehro](https://github.com/abhimehro))
+- refactor\(gh\_client\): decompose \_gh\_get and warm memory cache on 304 retry \(recovers \#1407\) [\#1473](https://github.com/abhimehro/ctrld-sync/pull/1473) ([abhimehro](https://github.com/abhimehro))
 - docs: nightly audit — stale agent docs and comment noise \(2026-12-06\) [\#1467](https://github.com/abhimehro/ctrld-sync/pull/1467) ([abhimehro](https://github.com/abhimehro))
 - chore\(deps\): bump filelock from 4.2.1 to 4.3.0 in the uv group across 1 directory [\#1458](https://github.com/abhimehro/ctrld-sync/pull/1458) ([dependabot[bot]](https://github.com/apps/dependabot))
 - chore\(deps\): bump httpx from 0.28.1 to 0.29.0 [\#1456](https://github.com/abhimehro/ctrld-sync/pull/1456) ([dependabot[bot]](https://github.com/apps/dependabot))
