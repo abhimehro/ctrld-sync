@@ -26,6 +26,7 @@ import validation
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import cache
+import main as _main
 
 
 class TestDiskCache(unittest.TestCase):
@@ -505,8 +506,6 @@ class TestDiskCache(unittest.TestCase):
         try:
             cache._sanitize_fn = validation.sanitize_for_log
             # Patch the TOKEN that sanitize_for_log reads so redaction fires.
-            import main as _main
-
             original_token = _main.TOKEN
             try:
                 _main.TOKEN = "supersecrettoken"
