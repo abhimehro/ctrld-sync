@@ -1,11 +1,11 @@
 import pytest
 
-import main
+import validation
 
 
 @pytest.fixture(autouse=True)
 def _default_test_blocklist_allowlist():
-    main.set_allowed_blocklist_domains(
+    validation.set_allowed_blocklist_domains(
         [
             "raw.githubusercontent.com",
             "github.com",
@@ -14,4 +14,4 @@ def _default_test_blocklist_allowlist():
         ]
     )
     yield
-    main.set_allowed_blocklist_domains(None)
+    validation.set_allowed_blocklist_domains(None)

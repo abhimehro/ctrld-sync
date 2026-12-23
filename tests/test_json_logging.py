@@ -7,7 +7,7 @@ import time
 import unittest
 from unittest import mock
 
-import main
+import display
 
 
 class TestJsonFormatter(unittest.TestCase):
@@ -28,7 +28,7 @@ class TestJsonFormatter(unittest.TestCase):
 
     def test_output_is_valid_json(self):
         """JsonFormatter must produce a string that parses as JSON."""
-        formatter = main.JsonFormatter()
+        formatter = display.JsonFormatter()
         record = self._make_record("hello world")
         output = formatter.format(record)
         parsed = json.loads(output)
@@ -36,7 +36,7 @@ class TestJsonFormatter(unittest.TestCase):
 
     def test_required_fields_present(self):
         """Parsed JSON must contain time, level, logger, and message keys."""
-        formatter = main.JsonFormatter()
+        formatter = display.JsonFormatter()
         record = self._make_record("test message")
         parsed = json.loads(formatter.format(record))
         for field in ("time", "level", "logger", "message"):
@@ -44,14 +44,14 @@ class TestJsonFormatter(unittest.TestCase):
 
     def test_message_content(self):
         """The message field must match the original log message."""
-        formatter = main.JsonFormatter()
+        formatter = display.JsonFormatter()
         record = self._make_record("syncing folder xyz")
         parsed = json.loads(formatter.format(record))
         self.assertEqual(parsed["message"], "syncing folder xyz")
 
     def test_level_name(self):
         """The level field must reflect the record's level name."""
-        formatter = main.JsonFormatter()
+        formatter = display.JsonFormatter()
         for level, name in (
             (logging.DEBUG, "DEBUG"),
             (logging.INFO, "INFO"),
@@ -64,7 +64,7 @@ class TestJsonFormatter(unittest.TestCase):
 
     def test_logger_name(self):
         """The logger field must match the record's logger name."""
-        formatter = main.JsonFormatter()
+        formatter = display.JsonFormatter()
         record = self._make_record("msg")
         parsed = json.loads(formatter.format(record))
         self.assertEqual(parsed["logger"], "test-logger")
@@ -72,7 +72,7 @@ class TestJsonFormatter(unittest.TestCase):
     def test_time_format(self):
         """The time field must follow ISO-8601 format ending in Z."""
 
-        formatter = main.JsonFormatter()
+        formatter = display.JsonFormatter()
         record = self._make_record("msg")
         parsed = json.loads(formatter.format(record))
         # e.g. "2026-03-03T13:00:00Z"
@@ -80,18 +80,18 @@ class TestJsonFormatter(unittest.TestCase):
 
     def test_no_ansi_codes_in_output(self):
         """JSON output must not contain ANSI escape sequences."""
-        formatter = main.JsonFormatter()
+        formatter = display.JsonFormatter()
         record = self._make_record("colored message")
         output = formatter.format(record)
         self.assertNotIn("\033[", output)
 
     def test_json_formatter_class_exists(self):
-        """main.JsonFormatter must be importable and a logging.Formatter subclass."""
-        self.assertTrue(issubclass(main.JsonFormatter, logging.Formatter))
+        """display.JsonFormatter must be importable and a logging.Formatter subclass."""
+        self.assertTrue(issubclass(display.JsonFormatter, logging.Formatter))
 
     def test_exc_info_field_present_on_exception_records(self):
         """exc field must be present when record carries exc_info."""
-        formatter = main.JsonFormatter()
+        formatter = display.JsonFormatter()
         try:
             raise ValueError("boom")
         except ValueError:
@@ -112,7 +112,7 @@ class TestJsonFormatter(unittest.TestCase):
 
     def test_no_exc_field_for_non_exception_records(self):
         """exc field must be absent when no exception is attached."""
-        formatter = main.JsonFormatter()
+        formatter = display.JsonFormatter()
         record = self._make_record("normal info message")
         parsed = json.loads(formatter.format(record))
         self.assertNotIn("exc", parsed)
@@ -125,14 +125,14 @@ class TestJsonFormatter(unittest.TestCase):
         }
         for name, timestamp in test_cases.items():
             with self.subTest(name=name):
-                result = main.JsonFormatter.converter(timestamp)
+                result = display.JsonFormatter.converter(timestamp)
                 expected = time.gmtime(timestamp)
                 self.assertEqual(result, expected)
 
     @mock.patch("time.gmtime")
     def test_converter_none_delegates(self, mock_gmtime):
         """Converter should delegate to time.gmtime when None is passed."""
-        main.JsonFormatter.converter(None)
+        display.JsonFormatter.converter(None)
         mock_gmtime.assert_called_once_with(None)
 
 
