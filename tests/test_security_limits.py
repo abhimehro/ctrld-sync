@@ -1,28 +1,28 @@
-import main
+import validation
 
 
 def test_is_valid_folder_name_length_limit():
     """Folder names longer than 64 characters are rejected."""
     long_name = "a" * 65
-    assert main.is_valid_folder_name(long_name) is False
+    assert validation.is_valid_folder_name(long_name) is False
 
 
 def test_is_valid_folder_name_acceptable_length():
     """Test that folder names within limit are accepted."""
     name = "a" * 64
-    assert main.is_valid_folder_name(name) is True
+    assert validation.is_valid_folder_name(name) is True
 
 
 def test_is_valid_rule_length_limit():
     """Rules longer than 255 characters are rejected."""
     long_rule = "a" * 256 + ".com"
-    assert main.is_valid_rule(long_rule) is False
+    assert validation.is_valid_rule(long_rule) is False
 
 
 def test_is_valid_rule_acceptable_length():
     """Test that rules within limit are accepted."""
     rule = "a" * 250 + ".com"
-    assert main.is_valid_rule(rule) is True
+    assert validation.is_valid_rule(rule) is True
 
 
 def test_is_valid_profile_id_length_limit_constant():
@@ -32,11 +32,11 @@ def test_is_valid_profile_id_length_limit_constant():
     """
     # 65 chars
     long_id = "a" * 65
-    assert main.validate_profile_id(long_id, log_errors=False) is False
+    assert validation.validate_profile_id(long_id, log_errors=False) is False
 
     # 64 chars
     valid_id = "a" * 64
-    assert main.validate_profile_id(valid_id, log_errors=False) is True
+    assert validation.validate_profile_id(valid_id, log_errors=False) is True
 
 
 def test_is_valid_profile_id_format_length_limit():
@@ -44,7 +44,7 @@ def test_is_valid_profile_id_format_length_limit():
     Test that is_valid_profile_id_format rejects IDs exceeding the maximum length before regex matching.
     """
     long_id = "a" * 65
-    assert main.is_valid_profile_id_format(long_id) is False
+    assert validation.is_valid_profile_id_format(long_id) is False
 
 
 def test_validate_folder_id_length_limit():
@@ -52,10 +52,10 @@ def test_validate_folder_id_length_limit():
     Test that folder ID validation rejects IDs exceeding the maximum length.
     """
     long_id = "a" * 65
-    assert main.validate_folder_id(long_id, log_errors=False) is False
+    assert validation.validate_folder_id(long_id, log_errors=False) is False
 
     valid_id = "a" * 64
-    assert main.validate_folder_id(valid_id, log_errors=False) is True
+    assert validation.validate_folder_id(valid_id, log_errors=False) is True
 
 
 def test_validate_folder_url_length_limit():
@@ -64,7 +64,7 @@ def test_validate_folder_url_length_limit():
     """
     # Create a URL longer than 2048 characters
     long_url = "https://example.com/" + "a" * 2050
-    assert main.validate_folder_url(long_url) is False
+    assert validation.validate_folder_url(long_url) is False
 
 
 def test_validate_hostname_length_limit():
@@ -72,4 +72,4 @@ def test_validate_hostname_length_limit():
     Test that hostname validation rejects hostnames exceeding the maximum length.
     """
     long_hostname = "a" * 254
-    assert main.validate_hostname(long_hostname) is False
+    assert validation.validate_hostname(long_hostname) is False

@@ -4,7 +4,11 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 
+import api_client
+import gh_client
 import main
+import models
+import sync
 
 
 # Mock httpx.HTTPError to include a response with sensitive data
@@ -38,7 +42,7 @@ def test_retry_request_sanitizes_token_in_debug_logs(caplog):
     # Call _retry_request (it re-raises the exception)
     with pytest.raises(httpx.HTTPError):
         # Set retries to 1 to fail fast
-        main.api_client._retry_request(mock_func, max_retries=1, delay=0)
+        api_client._retry_request(mock_func, max_retries=1, delay=0)
 
     # Check logs
     assert "Response content:" in caplog.text
@@ -65,11 +69,11 @@ def test_push_rules_sanitizes_token_in_debug_logs(caplog):
 
     # Patch time.sleep to avoid waiting
     with patch("time.sleep"):
-        ctx = main.SyncContext(
+        ctx = models.SyncContext(
             profile_id="p1", client=mock_client, existing_rules=set()
         )
-        action = main.RuleAction(do=0, status=1)
-        res = main.push_rules(
+        action = models.RuleAction(do=0, status=1)
+        res = sync.push_rules(
             ctx=ctx,
             folder_name="f1",
             folder_id="fid1",
@@ -100,7 +104,7 @@ def test_api_client_configuration():
 
 
 def test_gh_client_configuration():
-    client = main._gh
+    client = gh_client._gh
     # Check User-Agent
     assert client.headers["User-Agent"] == "Control-D-Sync/0.1.0"
     # Check follow_redirects
