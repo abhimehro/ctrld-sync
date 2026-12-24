@@ -237,8 +237,8 @@ def save_disk_cache() -> None:
                 encoding="utf-8",
             ) as f:
                 temp_path = Path(f.name)
-                # Compact JSON reduces disk I/O on large blocklist caches.
-                json.dump(_disk_cache, f, separators=(",", ":"))
+                # Serialize compact JSON in C and issue a single write() instead of per-token json.dump() writes.
+                f.write(json.dumps(_disk_cache, separators=(",", ":")))
 
             # POSIX guarantees rename is atomic.
             temp_path.replace(cache_file)
