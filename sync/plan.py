@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import concurrent.futures
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import httpx
 
@@ -42,6 +43,20 @@ def _hostnames_from_rules(rules: list | None) -> list[str]:
     return [pk for rule in rules if (pk := rule.get("PK"))]
 
 
+def _extract_rule_action(raw_action: Any) -> RuleAction:
+    """Extract a RuleAction from an optional action mapping, falling back to defaults."""
+    if not isinstance(raw_action, Mapping):
+        return RuleAction(do=0, status=1)
+    do = raw_action.get("do")
+    status = raw_action.get("status")
+    return RuleAction(
+        do=do if isinstance(do, int) and not isinstance(do, bool) else 0,
+        status=status
+        if isinstance(status, int) and not isinstance(status, bool)
+        else 1,
+    )
+
+
 def describe_apply_intents(
     folder_data_list: Sequence[FolderData],
 ) -> list[ApplyFolderIntent]:
@@ -54,17 +69,12 @@ def describe_apply_intents(
     for folder_data in folder_data_list:
         grp = folder_data["group"]
         name = grp["group"].strip()
-        main_do = grp.get("action", {}).get("do", 0)
-        main_status = grp.get("action", {}).get("status", 1)
-        main_action = RuleAction(do=main_do, status=main_status)
+        main_action = _extract_rule_action(grp.get("action"))
 
         if "rule_groups" in folder_data:
             batches = tuple(
                 ApplyRuleBatch(
-                    action=RuleAction(
-                        do=rule_group.get("action", {}).get("do", 0),
-                        status=rule_group.get("action", {}).get("status", 1),
-                    ),
+                    action=_extract_rule_action(rule_group.get("action")),
                     hostnames=_hostnames_from_rules(rule_group.get("rules", [])),
                 )
                 for rule_group in folder_data["rule_groups"]
