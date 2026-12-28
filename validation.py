@@ -412,7 +412,6 @@ def is_valid_folder_name(name: str) -> bool:
     if len(name) > MAX_FOLDER_NAME_LENGTH:
         return False
 
-    # Check for dangerous characters (pre-compiled at module level for performance)
     if not _ALL_FORBIDDEN_FOLDER_CHARS.isdisjoint(name):
         return False
 
@@ -427,7 +426,6 @@ def is_valid_folder_name(name: str) -> bool:
 
 
 def _is_valid_rule_list(rules_list: Any) -> bool:
-    """Helper to quickly validate a list of rules without generator overhead."""
     if not isinstance(rules_list, list):
         return False
     for r in rules_list:
