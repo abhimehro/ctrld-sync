@@ -3,7 +3,7 @@ API client layer for Control D Sync.
 
 Provides HTTP retry logic, rate-limit header tracking, and thin wrappers
 around httpx calls.  Extracted from main.py to improve testability and make
-it easier to add retry strategies or swap the HTTP library in the future.
+it easier to add retry strategies.
 
 **Dependency contract with main.py**
 -------------------------------------
@@ -38,20 +38,20 @@ __all__ = [
     "MAX_RETRY_DELAY",
     "ALLOWED_API_HOSTS",  # SSRF pin for Control D API host
     "retry_with_jitter",
-    "_TIMEOUT_HINT",  # imported by main.py for use outside _retry_request
-    "_CONNECT_ERROR_HINT",  # exported for reuse outside _retry_request
-    "_SERVER_ERROR_HINT",  # companion to _TIMEOUT_HINT; exported for use in main.py if needed
-    "_4XX_HINTS",  # per-status client-error hints; imported by main.py as single source of truth
-    "_api_stats",  # accessed by main.py for metrics reporting
+    "_TIMEOUT_HINT",
+    "_CONNECT_ERROR_HINT",
+    "_SERVER_ERROR_HINT",
+    "_4XX_HINTS",
+    "_api_stats",
     "_api_stats_lock",
     "_rate_limit_info",
     "_rate_limit_lock",
     "_sanitize_fn",  # injection point for token-aware sanitizer
     "_assert_api_url",  # host pin enforced before every API call
-    "_api_get",  # HTTP wrapper used by main.py
-    "_api_delete",  # HTTP wrapper used by main.py
-    "_api_post",  # HTTP wrapper used by main.py
-    "_api_post_form",  # HTTP wrapper used by main.py
+    "_api_get",
+    "_api_delete",
+    "_api_post",
+    "_api_post_form",
 ]
 
 # --------------------------------------------------------------------------- #
@@ -126,8 +126,6 @@ _sanitize_fn: Callable[[Any], str] = str
 def _extract_int_header(headers: httpx.Headers, key: str) -> int | None:
     """Helper to extract and parse an integer header safely."""
     if (val := headers.get(key)) is not None:
-        # Optimization: Native try/except is significantly faster than contextlib.suppress
-        # for hot-path integer parsing.
         try:
             return int(val)
         except (ValueError, TypeError):
