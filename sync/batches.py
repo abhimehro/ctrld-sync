@@ -96,7 +96,6 @@ def _post_rules_chunk(
         "status": target.str_status,
         "group": target.str_group,
     }
-    # Optimization: Use pre-calculated keys and zip for faster dict update
     # strict=False is intentional: chunk may be shorter than BATCH_KEYS (final
     # batch, or a smaller chunk produced by 400-recovery bisection)
     data.update(zip(config.BATCH_KEYS, chunk, strict=False))
