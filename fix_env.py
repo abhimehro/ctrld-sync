@@ -26,12 +26,44 @@ def escape_val(val):
     return val.replace("\\", "\\\\").replace('"', '\\"')
 
 
+def _strip_inline_comment(raw_val: str) -> tuple[str, bool]:
+    """Strip an unquoted dotenv-style inline comment (whitespace + '#')."""
+    val = raw_val.strip()
+    if not val:
+        return "", False
+    if val[0] in {'"', "'", "\u201c"}:
+        closing = "\u201d" if val[0] == "\u201c" else val[0]
+        escaped = False
+        for idx in range(1, len(val)):
+            ch = val[idx]
+            if escaped:
+                escaped = False
+                continue
+            if ch == "\\" and val[0] == '"':
+                escaped = True
+                continue
+            if ch == closing:
+                tail = val[idx + 1 :]
+                return val[: idx + 1], bool(tail.strip().startswith("#"))
+        return val, False
+    if val.startswith("#"):
+        return "", True
+    parts = re.split(r"\s+#", val, maxsplit=1)
+    if len(parts) == 2:
+        return parts[0].strip(), True
+    return val, False
+
+
 def _parse_env_content(content):
     parsed = {}
     for line in content.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
         if "=" in line:
             key, val = line.split("=", 1)
-            parsed[key.strip()] = clean_val(val.strip())
+            val_no_comment, _ = _strip_inline_comment(val)
+            parsed[key.strip()] = clean_val(val_no_comment)
     return parsed
 
 
@@ -116,29 +148,61 @@ def _describe_dry_run_changes(
         changes.append("swap/correct TOKEN and PROFILE assignments")
 
     raw_lines = content.splitlines(keepends=True)
-    extra_keys = [k for k in parsed if k not in {"TOKEN", "PROFILE"}]
-    has_non_assignment = any(ln.strip() and "=" not in ln for ln in raw_lines)
-    kept_lines = [
-        ln
-        for ln in raw_lines
-        if "=" in ln and ln.split("=", 1)[0].strip() in {"TOKEN", "PROFILE"}
-    ]
-    kept_text = "".join(kept_lines)
-    if extra_keys:
+    extra_assignment_count = 0
+    comment_line_count = 0
+    blank_line_count = 0
+    non_assignment_count = 0
+    inline_comment_count = 0
+    kept_lines: list[str] = []
+    kept_no_comment_lines: list[str] = []
+    for ln in raw_lines:
+        stripped = ln.strip()
+        if not stripped:
+            blank_line_count += 1
+        elif stripped.startswith("#"):
+            comment_line_count += 1
+        elif "=" not in ln:
+            non_assignment_count += 1
+        else:
+            key, val = ln.split("=", 1)
+            key_name = key.strip()
+            if key_name in {"TOKEN", "PROFILE"}:
+                val_no_comment, had_comment = _strip_inline_comment(val)
+                if had_comment:
+                    inline_comment_count += 1
+                kept_lines.append(ln)
+                kept_no_comment_lines.append(f"{key}={val_no_comment}\n")
+            else:
+                extra_assignment_count += 1
+
+    if extra_assignment_count:
         changes.append(
-            f"remove {len(extra_keys)} non-TOKEN/PROFILE assignment(s) (only TOKEN and PROFILE are kept)"
+            f"remove {extra_assignment_count} non-TOKEN/PROFILE assignment line(s) (only TOKEN and PROFILE are kept)"
         )
-    if has_non_assignment:
-        changes.append("remove comments or non-assignment lines")
+    if comment_line_count:
+        changes.append(f"remove {comment_line_count} comment line(s)")
+    if inline_comment_count:
+        changes.append(
+            f"strip {inline_comment_count} inline comment(s) from TOKEN/PROFILE"
+        )
+    if non_assignment_count:
+        changes.append(f"remove {non_assignment_count} non-assignment line(s)")
+    if blank_line_count:
+        changes.append(f"remove {blank_line_count} blank line(s)")
+
+    kept_text = "".join(kept_lines)
     if "\r" in kept_text:
         changes.append("normalize line endings to LF")
-    kept_lf = kept_text.replace("\r\n", "\n").replace("\r", "\n")
-    if kept_lf != new_content or (
-        new_content != content
-        and not extra_keys
-        and not has_non_assignment
-        and "\r" not in kept_text
-    ):
+    kept_lf = "".join(kept_no_comment_lines)
+    has_other_removal = bool(
+        extra_assignment_count
+        or comment_line_count
+        or inline_comment_count
+        or non_assignment_count
+        or blank_line_count
+        or "\r" in kept_text
+    )
+    if kept_lf != new_content or (new_content != content and not has_other_removal):
         changes.append("standardize quotes and formatting")
 
     if mode is not None and mode != 0o600:
@@ -179,7 +243,7 @@ def fix_env(dry_run: bool = False) -> bool:
     except FileNotFoundError:
         print("Error: No .env file found in the current directory.", file=sys.stderr)
         print(
-            'Hint: Create a .env file in this directory with TOKEN="..." and PROFILE="..." before re-running.',
+            'Hint: Create .env with owner-only permissions (0600 on Unix, private ACL on Windows) before adding TOKEN="..." and PROFILE="..." values, then re-run.',
             file=sys.stderr,
         )
         return False
