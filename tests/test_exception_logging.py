@@ -9,14 +9,17 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 
+import api_client
 import main
+import sync
+import validation
 
 
 class TestExceptionLogging(unittest.TestCase):
     """Test suite for exception logging with sanitization."""
 
     @patch("validation.log")
-    @patch("main.socket.getaddrinfo")
+    @patch("validation.socket.getaddrinfo")
     def test_validate_folder_url_redacts_exception(self, mock_getaddrinfo, mock_log):
         """Test validate_folder_url redacts sensitive data in exceptions."""
         # Setup - simulate an exception during DNS resolution that
@@ -27,7 +30,7 @@ class TestExceptionLogging(unittest.TestCase):
         mock_getaddrinfo.side_effect = OSError(f"Failed to resolve {test_url}")
 
         # Action
-        result = main.validate_folder_url(test_url)
+        result = validation.validate_folder_url(test_url)
 
         # Assertions
         self.assertFalse(result, "URL validation should fail")
@@ -71,7 +74,7 @@ class TestExceptionLogging(unittest.TestCase):
             mock_api_get.side_effect = api_get_side_effect
 
             # Provide known_folders to ensure _fetch_folder_rules is called
-            main.get_all_existing_rules(
+            sync.get_all_existing_rules(
                 client, profile_id, known_folders={"Test Folder": folder_id}
             )
 
@@ -117,13 +120,13 @@ class TestExceptionLogging(unittest.TestCase):
         mock_api_get.return_value = mock_get_response
 
         # Mock time.sleep to avoid actual delays
-        with patch("main.time.sleep"):
+        with patch("time.sleep"):
             # Action - this will try to call json(), catch exception, and log
             ctx = main.SyncContext(
                 profile_id=profile_id, client=client, existing_rules=set()
             )
             action = main.RuleAction(do=1, status=1)
-            result = main.create_folder(ctx, folder_name, action)
+            result = sync.create_folder(ctx, folder_name, action)
 
         # Should return None after retries fail
         self.assertIsNone(result)
@@ -173,7 +176,7 @@ class TestExceptionLogging(unittest.TestCase):
 
         # Action
         try:
-            main.api_client._retry_request(failing_request, max_retries=2, delay=0.01)
+            api_client._retry_request(failing_request, max_retries=2, delay=0.01)
         except httpx.RequestError:
             pass  # Expected to fail after retries
 
@@ -199,7 +202,7 @@ class TestExceptionLogging(unittest.TestCase):
         with patch("sync._api_get") as mock_api_get:
             mock_api_get.side_effect = httpx.HTTPError("connection failed")
 
-            main.get_all_existing_rules(client, profile_id, known_folders={})
+            sync.get_all_existing_rules(client, profile_id, known_folders={})
 
         # A debug log should have been emitted
         self.assertTrue(mock_log.debug.called, "log.debug should have been called")
@@ -230,7 +233,7 @@ class TestExceptionLogging(unittest.TestCase):
 
             mock_api_get.side_effect = api_get_side_effect
 
-            main.get_all_existing_rules(
+            sync.get_all_existing_rules(
                 client, profile_id, known_folders={"Folder A": folder_id}
             )
 

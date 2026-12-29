@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock
 
 import main
+import validation
 
 
 def test_folder_name_security():
@@ -15,33 +16,33 @@ def test_folder_name_security():
     try:
         # Case 1: Valid Folder Name
         valid_data = {"group": {"group": "Safe Folder Name (Work)"}}
-        assert main.validate_folder_data(valid_data, "http://valid.com") is True
+        assert validation.validate_folder_data(valid_data, "http://valid.com") is True
 
         # Case 2: XSS Payload
         xss_data = {"group": {"group": "<script>alert(1)</script>"}}
-        assert main.validate_folder_data(xss_data, "http://evil.com") is False
+        assert validation.validate_folder_data(xss_data, "http://evil.com") is False
 
         # Case 3: Invalid Type
         invalid_type_data = {"group": {"group": 123}}
         assert (
-            main.validate_folder_data(invalid_type_data, "http://badtype.com") is False
+            validation.validate_folder_data(invalid_type_data, "http://badtype.com") is False
         )
 
         # Case 4: Dangerous characters
         dangerous_data = {"group": {"group": 'Folder"Name'}}
         assert (
-            main.validate_folder_data(dangerous_data, "http://dangerous.com") is False
+            validation.validate_folder_data(dangerous_data, "http://dangerous.com") is False
         )
 
         # Case 5: Empty/Strip folder name
         empty_data = {"group": {"group": "   "}}
-        assert main.validate_folder_data(empty_data, "http://empty.com") is False
+        assert validation.validate_folder_data(empty_data, "http://empty.com") is False
 
         # Case 6: Path Separators (prevent confusion)
         for separator in ("/", "\\"):
             separator_data = {"group": {"group": f"Folder{separator}Name"}}
             assert (
-                main.validate_folder_data(
+                validation.validate_folder_data(
                     separator_data, f"http://sep-{ord(separator)}.com"
                 )
                 is False
@@ -68,7 +69,7 @@ def test_folder_name_security():
             for test_name in [f"Safe{char}Name", f"{char}StartName", f"EndName{char}"]:
                 bidi_data = {"group": {"group": test_name}}
                 assert (
-                    main.validate_folder_data(bidi_data, f"http://bidi-{ord(char)}.com")
+                    validation.validate_folder_data(bidi_data, f"http://bidi-{ord(char)}.com")
                     is False
                 ), (
                     f"Bidi character {description} (U+{ord(char):04X}) should be blocked in '{test_name}'"
@@ -80,7 +81,7 @@ def test_folder_name_security():
         for pt_name in path_traversal_cases:
             pt_data = {"group": {"group": pt_name}}
             assert (
-                main.validate_folder_data(pt_data, f"http://pt-{pt_name}.com") is False
+                validation.validate_folder_data(pt_data, f"http://pt-{pt_name}.com") is False
             ), f"Path traversal name '{pt_name}' should be blocked"
 
         # Case 9: Command Option Injection (Security Hardening)
@@ -89,7 +90,7 @@ def test_folder_name_security():
         for opt_name in option_injection_cases:
             opt_data = {"group": {"group": opt_name}}
             assert (
-                main.validate_folder_data(opt_data, f"http://opt-{opt_name}.com")
+                validation.validate_folder_data(opt_data, f"http://opt-{opt_name}.com")
                 is False
             ), f"Option injection name '{opt_name}' should be blocked"
 
@@ -113,7 +114,7 @@ def test_validate_folder_data_rule_pk_types():
 
         # String PK is valid
         assert (
-            main.validate_folder_data(
+            validation.validate_folder_data(
                 {**base_group, "rules": [{"PK": "example.com"}]},
                 "http://ok.com",
             )
@@ -122,7 +123,7 @@ def test_validate_folder_data_rule_pk_types():
 
         # Absent PK is valid (the key simply isn't present)
         assert (
-            main.validate_folder_data(
+            validation.validate_folder_data(
                 {**base_group, "rules": [{"host": "example.com"}]},
                 "http://ok-no-pk.com",
             )
@@ -131,7 +132,7 @@ def test_validate_folder_data_rule_pk_types():
 
         # Numeric PK must be rejected
         assert (
-            main.validate_folder_data(
+            validation.validate_folder_data(
                 {**base_group, "rules": [{"PK": 12345}]},
                 "http://bad-int-pk.com",
             )
@@ -140,7 +141,7 @@ def test_validate_folder_data_rule_pk_types():
 
         # Boolean PK must be rejected
         assert (
-            main.validate_folder_data(
+            validation.validate_folder_data(
                 {**base_group, "rules": [{"PK": True}]},
                 "http://bad-bool-pk.com",
             )
@@ -149,7 +150,7 @@ def test_validate_folder_data_rule_pk_types():
 
         # List PK must be rejected
         assert (
-            main.validate_folder_data(
+            validation.validate_folder_data(
                 {**base_group, "rules": [{"PK": ["example.com"]}]},
                 "http://bad-list-pk.com",
             )
@@ -158,7 +159,7 @@ def test_validate_folder_data_rule_pk_types():
 
         # Non-dict rule entry must be rejected
         assert (
-            main.validate_folder_data(
+            validation.validate_folder_data(
                 {**base_group, "rules": ["example.com"]},
                 "http://bad-rule-type.com",
             )
@@ -169,7 +170,7 @@ def test_validate_folder_data_rule_pk_types():
 
         # String PK inside rule_group is valid
         assert (
-            main.validate_folder_data(
+            validation.validate_folder_data(
                 {**base_group, "rule_groups": [{"rules": [{"PK": "ads.example.com"}]}]},
                 "http://rg-ok.com",
             )
@@ -178,7 +179,7 @@ def test_validate_folder_data_rule_pk_types():
 
         # Absent PK inside rule_group is valid
         assert (
-            main.validate_folder_data(
+            validation.validate_folder_data(
                 {
                     **base_group,
                     "rule_groups": [{"rules": [{"host": "ads.example.com"}]}],
@@ -190,7 +191,7 @@ def test_validate_folder_data_rule_pk_types():
 
         # Numeric PK inside rule_group must be rejected
         assert (
-            main.validate_folder_data(
+            validation.validate_folder_data(
                 {**base_group, "rule_groups": [{"rules": [{"PK": 99}]}]},
                 "http://rg-bad-int-pk.com",
             )
@@ -199,7 +200,7 @@ def test_validate_folder_data_rule_pk_types():
 
         # Boolean PK inside rule_group must be rejected
         assert (
-            main.validate_folder_data(
+            validation.validate_folder_data(
                 {**base_group, "rule_groups": [{"rules": [{"PK": False}]}]},
                 "http://rg-bad-bool-pk.com",
             )
@@ -208,7 +209,7 @@ def test_validate_folder_data_rule_pk_types():
 
         # Non-dict rule inside rule_group must be rejected
         assert (
-            main.validate_folder_data(
+            validation.validate_folder_data(
                 {**base_group, "rule_groups": [{"rules": ["ads.example.com"]}]},
                 "http://rg-bad-rule-type.com",
             )

@@ -3,12 +3,13 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
+import cache
+import gh_client
+
 # Add root to path to import main
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import httpx
-
-import main
 
 
 def _json_stream_response(content_type: str) -> MagicMock:
@@ -31,46 +32,46 @@ class TestContentTypeValidation(unittest.TestCase):
     def tearDown(self):
         self._validate_patch.stop()
         # Clear cache before each test
-        main._cache.clear()
-        main._disk_cache.clear()
+        gh_client._cache.clear()
+        cache._disk_cache.clear()
 
-    @patch("main._gh.stream")
+    @patch("gh_client._gh.stream")
     def test_allow_application_json(self, mock_stream):
         """Test that application/json is allowed."""
         mock_stream.return_value = _json_stream_response("application/json")
 
         # Should not raise exception
-        result = main._gh_get("https://example.com/valid.json")
+        result = gh_client._gh_get("https://example.com/valid.json")
         self.assertEqual(result, {"group": {"group": "test"}})
 
-    @patch("main._gh.stream")
+    @patch("gh_client._gh.stream")
     def test_allow_text_plain(self, mock_stream):
         """Test that text/plain (used by GitHub raw) is allowed."""
         mock_stream.return_value = _json_stream_response("text/plain; charset=utf-8")
 
         # Should not raise exception
-        result = main._gh_get("https://example.com/raw.json")
+        result = gh_client._gh_get("https://example.com/raw.json")
         self.assertEqual(result, {"group": {"group": "test"}})
 
-    @patch("main._gh.stream")
+    @patch("gh_client._gh.stream")
     def test_reject_text_html(self, mock_stream):
         """Test that text/html is rejected even if content is valid JSON."""
         mock_stream.return_value = _json_stream_response("text/html")
 
         with self.assertRaises(ValueError) as cm:
-            main._gh_get("https://example.com/malicious.html")
+            gh_client._gh_get("https://example.com/malicious.html")
         self.assertIn("Invalid Content-Type", str(cm.exception))
 
-    @patch("main._gh.stream")
+    @patch("gh_client._gh.stream")
     def test_reject_xml(self, mock_stream):
         """Test that application/xml is rejected."""
         mock_stream.return_value = _json_stream_response("application/xml")
 
         with self.assertRaises(ValueError) as cm:
-            main._gh_get("https://example.com/data.xml")
+            gh_client._gh_get("https://example.com/data.xml")
         self.assertIn("Invalid Content-Type", str(cm.exception))
 
-    @patch("main._gh.stream")
+    @patch("gh_client._gh.stream")
     def test_reject_lookalike_content_types(self, mock_stream):
         """Media types containing an allowed type as a prefix are rejected."""
         for content_type in (
@@ -82,7 +83,7 @@ class TestContentTypeValidation(unittest.TestCase):
                 mock_stream.return_value = _json_stream_response(content_type)
 
                 with self.assertRaisesRegex(ValueError, "Invalid Content-Type"):
-                    main._gh_get("https://example.com/lookalike.json")
+                    gh_client._gh_get("https://example.com/lookalike.json")
 
 
 if __name__ == "__main__":

@@ -8,6 +8,8 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
 
+import config
+
 
 @pytest.fixture(name="main_module")
 def _main_module():
@@ -38,14 +40,14 @@ def test_sync_context_batch_executor_defaults_to_none(main_module):
     assert ctx.batch_executor is None
 
 
-@patch("main.concurrent.futures.as_completed")
-@patch("main.concurrent.futures.ThreadPoolExecutor")
+@patch("sync.batches.concurrent.futures.as_completed")
+@patch("sync.batches.concurrent.futures.ThreadPoolExecutor")
 def test_push_rules_creates_executor_when_none(
     mock_tpe_cls, mock_as_completed, main_module
 ):
     """push_rules must create a ThreadPoolExecutor internally when ctx.batch_executor is None."""
     # Derive sizes from the module constant so this test stays correct if BATCH_SIZE is tuned.
-    batch_size = main_module.BATCH_SIZE
+    batch_size = config.BATCH_SIZE
     hostnames = [f"example{i}.com" for i in range(batch_size + 1)]  # 2 batches
 
     mock_executor_instance = MagicMock()
@@ -61,21 +63,20 @@ def test_push_rules_creates_executor_when_none(
     mock_executor_instance.submit.side_effect = [mock_future_1, mock_future_2]
     mock_as_completed.return_value = [mock_future_1, mock_future_2]
 
-    with patch("main._api_post_form"):
-        ctx = main_module.SyncContext(
-            profile_id="p1",
-            client=MagicMock(),
-            existing_rules=set(),
-            batch_executor=None,
-        )
-        action = main_module.RuleAction(do=1, status=1)
-        result = main_module.push_rules(
-            ctx,
-            "folder_name",
-            "folder_id",
-            action,
-            hostnames,
-        )
+    ctx = main_module.SyncContext(
+        profile_id="p1",
+        client=MagicMock(),
+        existing_rules=set(),
+        batch_executor=None,
+    )
+    action = main_module.RuleAction(do=1, status=1)
+    result = main_module.push_rules(
+        ctx,
+        "folder_name",
+        "folder_id",
+        action,
+        hostnames,
+    )
 
     assert result is True
     assert mock_tpe_cls.called, (

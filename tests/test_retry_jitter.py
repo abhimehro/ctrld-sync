@@ -14,8 +14,9 @@ from unittest.mock import Mock, patch
 import httpx
 import pytest
 
+import api_client
+
 # Import functions under test
-import main
 
 
 class TestRetryJitter:
@@ -27,18 +28,18 @@ class TestRetryJitter:
             (0, 1.0),
             (2, 4.0),
             (5, 32.0),
-            (6, main.api_client.MAX_RETRY_DELAY),
-            (10, main.api_client.MAX_RETRY_DELAY),
+            (6, api_client.MAX_RETRY_DELAY),
+            (10, api_client.MAX_RETRY_DELAY),
         ]
         for attempt, max_val in test_cases:
             # Basic bound check: whatever the jitter, the value must fall in [0, max_val)
-            assert 0.0 <= main.api_client.retry_with_jitter(attempt) < max_val
+            assert 0.0 <= api_client.retry_with_jitter(attempt) < max_val
 
         # Deterministic randomness check: patch RNG to return two different values
         # so we can assert that jitter actually affects the delay without flakiness.
         with patch("random.random", side_effect=[0.1, 0.9]):
-            delay_1 = main.api_client.retry_with_jitter(2)
-            delay_2 = main.api_client.retry_with_jitter(2)
+            delay_1 = api_client.retry_with_jitter(2)
+            delay_2 = api_client.retry_with_jitter(2)
 
         # The two delays should differ because the underlying random values differ.
         assert delay_1 != delay_2
@@ -58,14 +59,14 @@ class TestRetryJitter:
         with patch("time.sleep") as mock_sleep:
             # First run
             with contextlib.suppress(httpx.TimeoutException):
-                main.api_client._retry_request(request_func, max_retries=3, delay=1)
+                api_client._retry_request(request_func, max_retries=3, delay=1)
             wait_times_run1 = [call.args[0] for call in mock_sleep.call_args_list]
 
         with patch("time.sleep") as mock_sleep:
             # Second run with fresh mock
             request_func.side_effect = httpx.TimeoutException("Connection timeout")
             with contextlib.suppress(httpx.TimeoutException):
-                main.api_client._retry_request(request_func, max_retries=3, delay=1)
+                api_client._retry_request(request_func, max_retries=3, delay=1)
             wait_times_run2 = [call.args[0] for call in mock_sleep.call_args_list]
 
         # Both runs should have same number of retries (2 retries for 3 max_retries)
@@ -84,7 +85,7 @@ class TestRetryJitter:
 
         with patch("time.sleep") as mock_sleep:
             with contextlib.suppress(httpx.TimeoutException):
-                main.api_client._retry_request(request_func, max_retries=5, delay=1)
+                api_client._retry_request(request_func, max_retries=5, delay=1)
 
             wait_times = [call.args[0] for call in mock_sleep.call_args_list]
 
@@ -92,7 +93,7 @@ class TestRetryJitter:
             for attempt, wait_time in enumerate(wait_times):
                 base_delay = 1 * (2**attempt)  # Exponential backoff formula
                 min_expected = 0.0  # Full jitter can produce 0
-                max_expected = min(base_delay, main.api_client.MAX_RETRY_DELAY)
+                max_expected = min(base_delay, api_client.MAX_RETRY_DELAY)
 
                 assert min_expected <= wait_time <= max_expected, (
                     f"Attempt {attempt}: wait time {wait_time:.2f}s outside jitter bounds "
@@ -114,13 +115,13 @@ class TestRetryJitter:
             patch("random.random", return_value=0.5),
         ):
             with contextlib.suppress(httpx.TimeoutException):
-                main.api_client._retry_request(request_func, max_retries=5, delay=1)
+                api_client._retry_request(request_func, max_retries=5, delay=1)
 
             wait_times = [call.args[0] for call in mock_sleep.call_args_list]
 
             for attempt, wait_time in enumerate(wait_times):
                 base_delay = 1 * (2**attempt)
-                exponential_delay = min(base_delay, main.api_client.MAX_RETRY_DELAY)
+                exponential_delay = min(base_delay, api_client.MAX_RETRY_DELAY)
                 expected_delay = (
                     exponential_delay * 0.5
                 )  # SystemRandom.random() fixed at 0.5
@@ -138,7 +139,7 @@ class TestRetryJitter:
 
         with patch("time.sleep") as mock_sleep:
             with pytest.raises(httpx.HTTPStatusError):
-                main.api_client._retry_request(request_func, max_retries=5, delay=1)
+                api_client._retry_request(request_func, max_retries=5, delay=1)
 
             # Should not sleep at all - fail immediately
             assert mock_sleep.call_count == 0
@@ -155,7 +156,7 @@ class TestRetryJitter:
 
         with patch("time.sleep") as mock_sleep:
             with pytest.raises(httpx.HTTPStatusError):
-                main.api_client._retry_request(request_func, max_retries=3, delay=1)
+                api_client._retry_request(request_func, max_retries=3, delay=1)
 
             # Should retry (2 retries for max_retries=3)
             assert mock_sleep.call_count == 2
@@ -179,7 +180,7 @@ class TestRetryJitter:
         )
 
         with patch("time.sleep") as mock_sleep:
-            response = main.api_client._retry_request(
+            response = api_client._retry_request(
                 request_func, max_retries=5, delay=1
             )
 
@@ -198,7 +199,7 @@ class TestRetryJitter:
 
         with patch("time.sleep") as mock_sleep:
             with pytest.raises(httpx.TimeoutException):
-                main.api_client._retry_request(request_func, max_retries=4, delay=1)
+                api_client._retry_request(request_func, max_retries=4, delay=1)
 
             # Should attempt exactly max_retries times
             assert request_func.call_count == 4

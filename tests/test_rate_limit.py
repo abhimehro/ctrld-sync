@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 
-import main
+import api_client
 
 
 class TestRateLimitParsing:
@@ -23,10 +23,10 @@ class TestRateLimitParsing:
 
     def setup_method(self):
         """Reset rate limit info before each test."""
-        with main._rate_limit_lock:
-            main._rate_limit_info["limit"] = None
-            main._rate_limit_info["remaining"] = None
-            main._rate_limit_info["reset"] = None
+        with api_client._rate_limit_lock:
+            api_client._rate_limit_info["limit"] = None
+            api_client._rate_limit_info["remaining"] = None
+            api_client._rate_limit_info["reset"] = None
 
     def test_parse_rate_limit_headers_all_present(self):
         """Test parsing when all rate limit headers are present."""
@@ -39,12 +39,12 @@ class TestRateLimitParsing:
             }
         )
 
-        main.api_client._parse_rate_limit_headers(mock_response)
+        api_client._parse_rate_limit_headers(mock_response)
 
-        with main._rate_limit_lock:
-            assert main._rate_limit_info["limit"] == 100
-            assert main._rate_limit_info["remaining"] == 75
-            assert main._rate_limit_info["reset"] == 1708225200
+        with api_client._rate_limit_lock:
+            assert api_client._rate_limit_info["limit"] == 100
+            assert api_client._rate_limit_info["remaining"] == 75
+            assert api_client._rate_limit_info["reset"] == 1708225200
 
     def test_parse_rate_limit_headers_partial(self):
         """Test parsing when only some headers are present."""
@@ -55,12 +55,12 @@ class TestRateLimitParsing:
             }
         )
 
-        main.api_client._parse_rate_limit_headers(mock_response)
+        api_client._parse_rate_limit_headers(mock_response)
 
-        with main._rate_limit_lock:
-            assert main._rate_limit_info["limit"] is None
-            assert main._rate_limit_info["remaining"] == 50
-            assert main._rate_limit_info["reset"] is None
+        with api_client._rate_limit_lock:
+            assert api_client._rate_limit_info["limit"] is None
+            assert api_client._rate_limit_info["remaining"] == 50
+            assert api_client._rate_limit_info["reset"] is None
 
     def test_parse_rate_limit_headers_missing(self):
         """Test parsing when no rate limit headers are present."""
@@ -68,18 +68,18 @@ class TestRateLimitParsing:
         mock_response.headers = httpx.Headers({})
 
         # Store original values
-        with main._rate_limit_lock:
-            original_limit = main._rate_limit_info["limit"]
-            original_remaining = main._rate_limit_info["remaining"]
-            original_reset = main._rate_limit_info["reset"]
+        with api_client._rate_limit_lock:
+            original_limit = api_client._rate_limit_info["limit"]
+            original_remaining = api_client._rate_limit_info["remaining"]
+            original_reset = api_client._rate_limit_info["reset"]
 
-        main.api_client._parse_rate_limit_headers(mock_response)
+        api_client._parse_rate_limit_headers(mock_response)
 
         # Values should remain unchanged
-        with main._rate_limit_lock:
-            assert main._rate_limit_info["limit"] == original_limit
-            assert main._rate_limit_info["remaining"] == original_remaining
-            assert main._rate_limit_info["reset"] == original_reset
+        with api_client._rate_limit_lock:
+            assert api_client._rate_limit_info["limit"] == original_limit
+            assert api_client._rate_limit_info["remaining"] == original_remaining
+            assert api_client._rate_limit_info["reset"] == original_reset
 
     def test_parse_rate_limit_headers_invalid_values(self):
         """Test graceful handling of invalid header values."""
@@ -93,13 +93,13 @@ class TestRateLimitParsing:
         )
 
         # Should not crash, just ignore invalid values
-        main.api_client._parse_rate_limit_headers(mock_response)
+        api_client._parse_rate_limit_headers(mock_response)
 
-        with main._rate_limit_lock:
+        with api_client._rate_limit_lock:
             # Values should remain unchanged (None if setup was clean)
-            assert main._rate_limit_info["limit"] is None
-            assert main._rate_limit_info["remaining"] is None
-            assert main._rate_limit_info["reset"] is None
+            assert api_client._rate_limit_info["limit"] is None
+            assert api_client._rate_limit_info["remaining"] is None
+            assert api_client._rate_limit_info["reset"] is None
 
     def test_parse_rate_limit_low_remaining_warning(self, caplog):
         """Test warning when approaching rate limit (< 20% remaining)."""
@@ -113,7 +113,7 @@ class TestRateLimitParsing:
         )
 
         with caplog.at_level("WARNING"):
-            main.api_client._parse_rate_limit_headers(mock_response)
+            api_client._parse_rate_limit_headers(mock_response)
 
         # Should log a warning about approaching rate limit
         assert any(
@@ -131,7 +131,7 @@ class TestRateLimitParsing:
         )
 
         with caplog.at_level("WARNING"):
-            main.api_client._parse_rate_limit_headers(mock_response)
+            api_client._parse_rate_limit_headers(mock_response)
 
         # Should NOT log a warning
         assert not any(
@@ -152,7 +152,7 @@ class TestRateLimitParsing:
         threads = []
         for _ in range(10):
             t = threading.Thread(
-                target=main.api_client._parse_rate_limit_headers, args=(mock_response,)
+                target=api_client._parse_rate_limit_headers, args=(mock_response,)
             )
             threads.append(t)
             t.start()
@@ -161,9 +161,9 @@ class TestRateLimitParsing:
             t.join()
 
         # Should have consistent state (no crashes or corrupted data)
-        with main._rate_limit_lock:
-            assert main._rate_limit_info["limit"] == 100
-            assert main._rate_limit_info["remaining"] == 50
+        with api_client._rate_limit_lock:
+            assert api_client._rate_limit_info["limit"] == 100
+            assert api_client._rate_limit_info["remaining"] == 50
 
 
 class TestRetryWithRateLimit:
@@ -171,10 +171,10 @@ class TestRetryWithRateLimit:
 
     def setup_method(self):
         """Reset rate limit info before each test."""
-        with main._rate_limit_lock:
-            main._rate_limit_info["limit"] = None
-            main._rate_limit_info["remaining"] = None
-            main._rate_limit_info["reset"] = None
+        with api_client._rate_limit_lock:
+            api_client._rate_limit_info["limit"] = None
+            api_client._rate_limit_info["remaining"] = None
+            api_client._rate_limit_info["reset"] = None
 
     def test_retry_429_with_retry_after(self, caplog):
         """Test that 429 response honors Retry-After header."""
@@ -204,7 +204,7 @@ class TestRetryWithRateLimit:
 
         start_time = time.time()
         with caplog.at_level("WARNING"):
-            result = main.api_client._retry_request(
+            result = api_client._retry_request(
                 request_func, max_retries=3, delay=1
             )
         elapsed = time.time() - start_time
@@ -229,12 +229,12 @@ class TestRetryWithRateLimit:
 
         request_func = MagicMock(return_value=mock_response)
 
-        main.api_client._retry_request(request_func)
+        api_client._retry_request(request_func)
 
         # Rate limit info should be updated
-        with main._rate_limit_lock:
-            assert main._rate_limit_info["limit"] == 100
-            assert main._rate_limit_info["remaining"] == 99
+        with api_client._rate_limit_lock:
+            assert api_client._rate_limit_info["limit"] == 100
+            assert api_client._rate_limit_info["remaining"] == 99
 
     def test_failed_request_parses_headers(self):
         """Test that failed requests also parse rate limit headers."""
@@ -258,11 +258,11 @@ class TestRetryWithRateLimit:
         request_func = MagicMock(side_effect=error)
 
         with pytest.raises(httpx.HTTPStatusError):
-            main.api_client._retry_request(request_func, max_retries=1, delay=0.1)
+            api_client._retry_request(request_func, max_retries=1, delay=0.1)
 
         # Rate limit info should still be updated from error response
-        with main._rate_limit_lock:
-            assert main._rate_limit_info["remaining"] == 50
+        with api_client._rate_limit_lock:
+            assert api_client._rate_limit_info["remaining"] == 50
 
     @patch("random.random", return_value=1.0)
     def test_429_without_retry_after_uses_exponential_backoff(self, mock_random):
@@ -289,7 +289,7 @@ class TestRetryWithRateLimit:
         # With delay=1 and SystemRandom.random()=1.0 (full jitter), backoff is: 1s, 2s
         # Total wait should be >= 3 seconds
         start_time = time.time()
-        result = main.api_client._retry_request(request_func, max_retries=3, delay=1)
+        result = api_client._retry_request(request_func, max_retries=3, delay=1)
         elapsed = time.time() - start_time
 
         assert elapsed >= 1.5

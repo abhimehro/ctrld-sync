@@ -1,10 +1,13 @@
 import os
 import sys
+import time
 from unittest.mock import MagicMock
 
 import pytest
 
+import display
 import main
+import models
 
 
 def test_countdown_timer_visuals(monkeypatch):
@@ -18,9 +21,9 @@ def test_countdown_timer_visuals(monkeypatch):
     monkeypatch.setattr(sys, "stderr", mock_stderr)
 
     # Mock time.sleep to run instantly
-    monkeypatch.setattr(main.time, "sleep", MagicMock())
+    monkeypatch.setattr(time, "sleep", MagicMock())
 
-    main.countdown_timer(3, "Test")
+    display.countdown_timer(3, "Test")
 
     # Check calls
     writes = [args[0] for args, _ in mock_stderr.write.call_args_list]
@@ -43,13 +46,13 @@ def test_countdown_timer_no_colors_short(monkeypatch):
     mock_stderr.isatty.return_value = False
     monkeypatch.setattr(sys, "stderr", mock_stderr)
     mock_sleep = MagicMock()
-    monkeypatch.setattr(main.time, "sleep", mock_sleep)
+    monkeypatch.setattr(time, "sleep", mock_sleep)
 
     # Mock log to ensure it's not called
     mock_log = MagicMock()
     monkeypatch.setattr(main, "log", mock_log)
 
-    main.countdown_timer(10, "Test")
+    display.countdown_timer(10, "Test")
 
     # Should log Done! once
     mock_log.info.assert_called_once_with("✅ Test: Done!")
@@ -64,13 +67,13 @@ def test_countdown_timer_no_colors_long(monkeypatch):
     """Verify that long countdowns log periodic updates if NO_COLOR."""
     monkeypatch.setattr(main, "USE_COLORS", False)
     mock_sleep = MagicMock()
-    monkeypatch.setattr(main.time, "sleep", mock_sleep)
+    monkeypatch.setattr(time, "sleep", mock_sleep)
 
     mock_log = MagicMock()
     monkeypatch.setattr(main, "log", mock_log)
 
     # Test with 25 seconds
-    main.countdown_timer(25, "LongWait")
+    display.countdown_timer(25, "LongWait")
 
     # Expected sleep calls:
     # 1. min(10, 25) -> 10 (remaining 25)
@@ -96,10 +99,10 @@ def test_print_success_message_single_profile(monkeypatch):
     # Force colors on
     monkeypatch.setattr(main, "USE_COLORS", True)
     # Monkeypatch Colors attributes because they are computed at import time
-    monkeypatch.setattr(main.Colors, "CYAN", "\033[96m")
-    monkeypatch.setattr(main.Colors, "UNDERLINE", "\033[4m")
-    monkeypatch.setattr(main.Colors, "ENDC", "\033[0m")
-    monkeypatch.setattr(main.Colors, "GREEN", "\033[92m")
+    monkeypatch.setattr(display.Colors, "CYAN", "\033[96m")
+    monkeypatch.setattr(display.Colors, "UNDERLINE", "\033[4m")
+    monkeypatch.setattr(display.Colors, "ENDC", "\033[0m")
+    monkeypatch.setattr(display.Colors, "GREEN", "\033[92m")
 
     # Mock stdout
     mock_stdout = MagicMock()
@@ -107,7 +110,7 @@ def test_print_success_message_single_profile(monkeypatch):
     monkeypatch.setattr(sys, "stdout", mock_stdout)
 
     profile_ids = ["123456"]
-    main.print_success_message(profile_ids, 1, 1)
+    display.print_success_message(profile_ids, 1, 1)
 
     # Check calls
     writes = [args[0] for args, _ in mock_stdout.write.call_args_list]
@@ -126,16 +129,16 @@ def test_print_success_message_multiple_profiles(monkeypatch):
     """Verify success message includes general dashboard link for multiple profiles."""
     monkeypatch.setattr(main, "USE_COLORS", True)
     # Monkeypatch Colors attributes
-    monkeypatch.setattr(main.Colors, "CYAN", "\033[96m")
-    monkeypatch.setattr(main.Colors, "UNDERLINE", "\033[4m")
-    monkeypatch.setattr(main.Colors, "ENDC", "\033[0m")
-    monkeypatch.setattr(main.Colors, "GREEN", "\033[92m")
+    monkeypatch.setattr(display.Colors, "CYAN", "\033[96m")
+    monkeypatch.setattr(display.Colors, "UNDERLINE", "\033[4m")
+    monkeypatch.setattr(display.Colors, "ENDC", "\033[0m")
+    monkeypatch.setattr(display.Colors, "GREEN", "\033[92m")
 
     mock_stdout = MagicMock()
     monkeypatch.setattr(sys, "stdout", mock_stdout)
 
     profile_ids = ["123", "456"]
-    main.print_success_message(profile_ids, 2, 2)
+    display.print_success_message(profile_ids, 2, 2)
 
     writes = [args[0] for args, _ in mock_stdout.write.call_args_list]
     combined_output = "".join(writes)
@@ -151,7 +154,7 @@ def test_print_success_message_no_colors(monkeypatch):
     mock_stdout = MagicMock()
     monkeypatch.setattr(sys, "stdout", mock_stdout)
 
-    main.print_success_message(["123"], 1, 1)
+    display.print_success_message(["123"], 1, 1)
 
     assert mock_stdout.write.call_count > 0
     writes = [args[0] for args, _ in mock_stdout.write.call_args_list]
@@ -167,44 +170,44 @@ class TestGetProgressBarWidth:
     def test_returns_int_within_bounds(self, monkeypatch):
         """Width is always between 15 and 50 for a normal terminal."""
         monkeypatch.setattr(
-            main.shutil,
+            display.progress.shutil,
             "get_terminal_size",
             lambda fallback=(80, 24): os.terminal_size((80, 24)),
         )
-        result = main._get_progress_bar_width()
+        result = display._get_progress_bar_width()
         assert isinstance(result, int)
         assert 15 <= result <= 50
 
     def test_narrow_terminal_clamps_to_minimum(self, monkeypatch):
         """Narrow terminal (e.g., 20 cols) yields the 15-char minimum."""
         monkeypatch.setattr(
-            main.shutil,
+            display.progress.shutil,
             "get_terminal_size",
             lambda fallback=(80, 24): os.terminal_size((20, 24)),
         )
-        assert main._get_progress_bar_width() == 15
+        assert display._get_progress_bar_width() == 15
 
     def test_wide_terminal_clamps_to_maximum(self, monkeypatch):
         """Very wide terminal (e.g., 200 cols) yields the 50-char maximum."""
         monkeypatch.setattr(
-            main.shutil,
+            display.progress.shutil,
             "get_terminal_size",
             lambda fallback=(80, 24): os.terminal_size((200, 24)),
         )
-        assert main._get_progress_bar_width() == 50
+        assert display._get_progress_bar_width() == 50
 
 
 class TestRenderProgressBar:
     def test_no_output_when_use_colors_false(self, monkeypatch, capsys):
         """render_progress_bar writes nothing when USE_COLORS is False."""
         monkeypatch.setattr(main, "USE_COLORS", False)
-        main.render_progress_bar(5, 10, "test")
+        display.render_progress_bar(5, 10, "test")
         assert capsys.readouterr().err == ""
 
     def test_no_output_when_total_zero(self, monkeypatch, capsys):
         """render_progress_bar exits early when total=0 to avoid division by zero."""
         monkeypatch.setattr(main, "USE_COLORS", True)
-        main.render_progress_bar(0, 0, "test")
+        display.render_progress_bar(0, 0, "test")
         assert capsys.readouterr().err == ""
 
     def test_writes_progress_bar_to_stderr(self, monkeypatch, capsys):
@@ -212,7 +215,7 @@ class TestRenderProgressBar:
         monkeypatch.setattr(main, "USE_COLORS", True)
         # DummyStderr below provides isatty(); avoid monkeypatching sys.stderr.isatty directly (can be read-only).
         monkeypatch.setattr(
-            main.shutil,
+            display.progress.shutil,
             "get_terminal_size",
             lambda fallback=(80, 24): os.terminal_size((80, 24)),
         )
@@ -231,9 +234,9 @@ class TestRenderProgressBar:
                 return True
 
         dummy = DummyStderr()
-        monkeypatch.setattr(main.sys, "stderr", dummy)
+        monkeypatch.setattr(sys, "stderr", dummy)
 
-        main.render_progress_bar(5, 10, "Loading")
+        display.render_progress_bar(5, 10, "Loading")
         err = "".join(dummy.out)
         assert "Loading" in err
         assert "█" in err
@@ -247,15 +250,15 @@ class TestRenderProgressBar:
             def isatty(self) -> bool:
                 return False
 
-        monkeypatch.setattr(main.sys, "stderr", DummyStderr())
-        main.render_progress_bar(5, 10, "Loading")
+        monkeypatch.setattr(sys, "stderr", DummyStderr())
+        display.render_progress_bar(5, 10, "Loading")
         assert capsys.readouterr().err == ""
 
 
 class TestMakeColSeparator:
     def test_basic_separator(self):
         """Test with a simple set of column widths."""
-        result = main.make_col_separator(
+        result = display.make_col_separator(
             left="<", mid="|", right=">", horiz="-", col_widths=[2, 3]
         )
         # column 0 width=2 -> horiz * (2+2) -> "----"
@@ -266,14 +269,14 @@ class TestMakeColSeparator:
 
     def test_empty_columns(self):
         """Test with an empty list of column widths."""
-        result = main.make_col_separator(
+        result = display.make_col_separator(
             left="[", mid="+", right="]", horiz="=", col_widths=[]
         )
         assert result == "[]"
 
     def test_single_column(self):
         """Test with a single column width."""
-        result = main.make_col_separator(
+        result = display.make_col_separator(
             left="[", mid="+", right="]", horiz="*", col_widths=[5]
         )
         # horiz * (5+2) = "*******"
@@ -281,7 +284,7 @@ class TestMakeColSeparator:
 
     def test_typical_layout(self):
         """Test with typical lengths used in the script."""
-        result = main.make_col_separator(
+        result = display.make_col_separator(
             left="L", mid="M", right="R", horiz="H", col_widths=[25, 10, 12, 10, 15]
         )
         expected_parts = ["H" * 27, "H" * 12, "H" * 14, "H" * 12, "H" * 17]
@@ -291,12 +294,12 @@ class TestMakeColSeparator:
 
 def test_print_line(monkeypatch):
     """Verify print_line produces correct unicode table borders."""
-    monkeypatch.setattr(main.Box, "H", "─")
+    monkeypatch.setattr(display.Box, "H", "─")
     w = [2, 3]
-    result = main.print_line("[", "*", "]", w)
-    assert result.startswith(main.Colors.BOLD)
-    assert result.endswith(main.Colors.ENDC)
-    inner = result.replace(main.Colors.BOLD, "").replace(main.Colors.ENDC, "")
+    result = display.print_line("[", "*", "]", w)
+    assert result.startswith(display.Colors.BOLD)
+    assert result.endswith(display.Colors.ENDC)
+    inner = result.replace(display.Colors.BOLD, "").replace(display.Colors.ENDC, "")
     assert inner == "[────*─────]"
 
 
@@ -304,9 +307,9 @@ def test_print_row():
     """Verify print_row produces correctly padded columns with bold separators."""
     w = [2, 3, 4, 5, 6]
     cols = ["A", "B", "C", "D", "E"]
-    result = main.print_row(cols, w)
+    result = display.print_row(cols, w)
     expected_inner = "│ A  │   B │    C │     D │ E      │"
-    clean_result = result.replace(main.Colors.BOLD, "").replace(main.Colors.ENDC, "")
+    clean_result = result.replace(display.Colors.BOLD, "").replace(display.Colors.ENDC, "")
     assert clean_result == expected_inner
 
 
@@ -316,7 +319,7 @@ def test_print_summary_table_unicode_print_line(monkeypatch, capsys):
     when USE_COLORS is True (unicode table mode).
     """
     monkeypatch.setattr(main, "USE_COLORS", True)
-    monkeypatch.setattr(main.Box, "H", "─")
+    monkeypatch.setattr(display.Box, "H", "─")
     from main import SyncResult
 
     sync_results = [
@@ -329,7 +332,7 @@ def test_print_summary_table_unicode_print_line(monkeypatch, capsys):
             success=True,
         )
     ]
-    main.print_summary_table(
+    display.print_summary_table(
         sync_results=sync_results, success_count=1, total=1, dry_run=False
     )
     captured = capsys.readouterr()
@@ -365,7 +368,7 @@ def test_print_summary_table_ascii_fallback(monkeypatch, capsys):
             success=False,
         )
     ]
-    main.print_summary_table(
+    display.print_summary_table(
         sync_results=sync_results, success_count=0, total=1, dry_run=True
     )
     captured = capsys.readouterr()
@@ -478,15 +481,15 @@ class TestGetValidatedInput:
         def validator(value):
             return value == "valid"
 
-        result = main.get_validated_input("Enter:", validator, "Invalid input")
+        result = display.get_validated_input("Enter:", validator, "Invalid input")
 
         assert result == "valid"
 
         captured = capsys.readouterr()
 
         # Check that we emitted the uncolored strings for hints
-        assert main.EMPTY_INPUT_HINT in captured.err
-        assert main.INVALID_INPUT_HINT in captured.err
+        assert display.EMPTY_INPUT_HINT in captured.err
+        assert display.INVALID_INPUT_HINT in captured.err
         assert "\033[2m" not in captured.err  # Colors.DIM should not be there
 
     def test_get_validated_input_colors(self, monkeypatch, capsys):
@@ -494,9 +497,9 @@ class TestGetValidatedInput:
         monkeypatch.setattr(main, "USE_COLORS", True)
 
         # Mock colors for reliable testing
-        monkeypatch.setattr(main.Colors, "DIM", "\033[2m")
-        monkeypatch.setattr(main.Colors, "ENDC", "\033[0m")
-        monkeypatch.setattr(main.Colors, "FAIL", "\033[91m")
+        monkeypatch.setattr(display.Colors, "DIM", "\033[2m")
+        monkeypatch.setattr(display.Colors, "ENDC", "\033[0m")
+        monkeypatch.setattr(display.Colors, "FAIL", "\033[91m")
 
         # First input empty, second input invalid, third input valid
         inputs = iter(["", "invalid", "valid"])
@@ -509,15 +512,15 @@ class TestGetValidatedInput:
         def validator(value):
             return value == "valid"
 
-        result = main.get_validated_input("Enter:", validator, "Invalid input")
+        result = display.get_validated_input("Enter:", validator, "Invalid input")
 
         assert result == "valid"
 
         captured = capsys.readouterr()
 
         # Check that we emitted the colored strings for hints
-        assert f"\033[2m{main.EMPTY_INPUT_HINT}\033[0m" in captured.err
-        assert f"\033[2m{main.INVALID_INPUT_HINT}\033[0m" in captured.err
+        assert f"\033[2m{display.EMPTY_INPUT_HINT}\033[0m" in captured.err
+        assert f"\033[2m{display.INVALID_INPUT_HINT}\033[0m" in captured.err
 
 
 def test_print_hint_helper_usage(monkeypatch, capsys):
@@ -525,17 +528,17 @@ def test_print_hint_helper_usage(monkeypatch, capsys):
 
     # Test NO_COLOR (False)
     monkeypatch.setattr(main, "USE_COLORS", False)
-    main._print_hint("💡 Hint: Just a test")
+    display._print_hint("💡 Hint: Just a test")
     captured = capsys.readouterr()
     assert "\033[2m" not in captured.out
     assert "💡 Hint: Just a test" in captured.out
 
     # Test with colors (True)
     monkeypatch.setattr(main, "USE_COLORS", True)
-    monkeypatch.setattr(main.Colors, "DIM", "\033[2m")
-    monkeypatch.setattr(main.Colors, "ENDC", "\033[0m")
+    monkeypatch.setattr(display.Colors, "DIM", "\033[2m")
+    monkeypatch.setattr(display.Colors, "ENDC", "\033[0m")
 
-    main._print_hint("💡 Hint: Just a test")
+    display._print_hint("💡 Hint: Just a test")
     captured = capsys.readouterr()
     assert "\033[2m💡 Hint: Just a test\033[0m" in captured.out
 
@@ -556,7 +559,7 @@ def test_print_summary_table_empty_state_hint(monkeypatch, capsys, use_colors: b
             success=True,
         )
     ]
-    main.print_summary_table(
+    display.print_summary_table(
         sync_results=sync_results, success_count=1, total=1, dry_run=False
     )
     captured = capsys.readouterr()
@@ -572,7 +575,7 @@ def test_print_plan_details_retains_emojis_in_no_color(monkeypatch, capsys):
     the action_text when USE_COLORS is False.
     """
     monkeypatch.setattr(main, "USE_COLORS", False)
-    plan_entry: main.PlanEntry = {
+    plan_entry: models.PlanEntry = {
         "profile": "test",
         "folders": [
             {"name": "Folder 1", "rules": 10, "action": 0},
@@ -594,7 +597,7 @@ def test_print_plan_details_retains_emojis_in_no_color(monkeypatch, capsys):
             },
         ],
     }
-    main.print_plan_details(plan_entry)
+    display.print_plan_details(plan_entry)
     captured = capsys.readouterr()
 
     # Check that emojis are present despite no color
@@ -623,7 +626,7 @@ class TestGetPasswordHint:
         monkeypatch.setattr("builtins.input", fake_input)
         monkeypatch.setattr("getpass.getpass", fake_input)
         try:
-            main.get_password(
+            display.get_password(
                 "Enter API token:", validator=lambda v: True, error_msg="bad"
             )
         except (EOFError, OSError, StopIteration):
@@ -646,7 +649,7 @@ class TestGetPasswordHint:
         monkeypatch.setattr("getpass.getpass", fake_input)
         custom_prompt = "Enter API token (typing will be hidden): "
         try:
-            main.get_password(custom_prompt, validator=lambda v: True, error_msg="bad")
+            display.get_password(custom_prompt, validator=lambda v: True, error_msg="bad")
         except (EOFError, OSError, StopIteration):
             pass
 
@@ -659,8 +662,8 @@ class TestGetPasswordHint:
 
 def test_print_plan_details_dry_run_placeholder(monkeypatch, capsys):
     monkeypatch.setattr(main, "USE_COLORS", False)
-    plan_entry = main.PlanEntry(profile="dry-run-placeholder", folders=[])
-    main.print_plan_details(plan_entry)
+    plan_entry = models.PlanEntry(profile="dry-run-placeholder", folders=[])
+    display.print_plan_details(plan_entry)
     captured = capsys.readouterr()
     assert "Plan Details for (Unspecified):" in captured.out
 
@@ -679,7 +682,7 @@ def test_print_summary_table_dry_run_placeholder(monkeypatch, capsys):
             success=True,
         )
     ]
-    main.print_summary_table(
+    display.print_summary_table(
         sync_results=sync_results, success_count=1, total=1, dry_run=True
     )
     captured = capsys.readouterr()

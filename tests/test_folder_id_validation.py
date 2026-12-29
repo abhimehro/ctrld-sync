@@ -2,6 +2,9 @@ import importlib
 import sys
 from unittest.mock import MagicMock, patch
 
+import sync
+import validation
+
 
 def reload_main_with_env(monkeypatch):
     monkeypatch.delenv("NO_COLOR", raising=False)
@@ -22,7 +25,7 @@ def test_verify_access_and_get_folders_filters_malicious_ids(monkeypatch):
     Verify that verify_access_and_get_folders filters out malicious Folder IDs
     containing path traversal characters (../).
     """
-    m = reload_main_with_env(monkeypatch)
+    reload_main_with_env(monkeypatch)
     mock_client = MagicMock()
 
     # Malicious Folder ID with path traversal
@@ -45,7 +48,7 @@ def test_verify_access_and_get_folders_filters_malicious_ids(monkeypatch):
     mock_response.raise_for_status.return_value = None
 
     # Function should filter out malicious IDs
-    result = m.verify_access_and_get_folders(mock_client, "valid_profile")
+    result = sync.verify_access_and_get_folders(mock_client, "valid_profile")
 
     assert result is not None
 
@@ -61,29 +64,27 @@ def test_verify_access_and_get_folders_filters_malicious_ids(monkeypatch):
 
 
 def test_validate_folder_id_blocks_null_bytes_and_url_encoded_traversal():
-    import main
 
     # Valid ID
-    assert main.validate_folder_id("safe-id-123") is True
+    assert validation.validate_folder_id("safe-id-123") is True
 
     # Null byte bypass attempt
-    assert main.validate_folder_id("legit_id\x00/../secret") is False
+    assert validation.validate_folder_id("legit_id\x00/../secret") is False
 
     # URL encoded traversal (regex blocks '%')
-    assert main.validate_folder_id("%2E%2E%2Fetc%2Fpasswd") is False
+    assert validation.validate_folder_id("%2E%2E%2Fetc%2Fpasswd") is False
 
     # Path traversal directly
-    assert main.validate_folder_id("../../etc/passwd") is False
+    assert validation.validate_folder_id("../../etc/passwd") is False
 
 
 def test_validate_profile_id_blocks_null_bytes_and_url_encoded_traversal():
-    import main
 
     # Valid profile ID
-    assert main.validate_profile_id("safeprofile123") is True
+    assert validation.validate_profile_id("safeprofile123") is True
 
     # Null byte
-    assert main.validate_profile_id("profile\x00id") is False
+    assert validation.validate_profile_id("profile\x00id") is False
 
     # URL encoded string
-    assert main.validate_profile_id("%2E%2E%2Fetc%2Fpasswd") is False
+    assert validation.validate_profile_id("%2E%2E%2Fetc%2Fpasswd") is False

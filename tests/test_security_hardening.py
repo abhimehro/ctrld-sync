@@ -4,6 +4,8 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 
+import api_client
+import gh_client
 import main
 
 
@@ -38,7 +40,7 @@ def test_retry_request_sanitizes_token_in_debug_logs(caplog):
     # Call _retry_request (it re-raises the exception)
     with pytest.raises(httpx.HTTPError):
         # Set retries to 1 to fail fast
-        main.api_client._retry_request(mock_func, max_retries=1, delay=0)
+        api_client._retry_request(mock_func, max_retries=1, delay=0)
 
     # Check logs
     assert "Response content:" in caplog.text
@@ -100,7 +102,7 @@ def test_api_client_configuration():
 
 
 def test_gh_client_configuration():
-    client = main._gh
+    client = gh_client._gh
     # Check User-Agent
     assert client.headers["User-Agent"] == "Control-D-Sync/0.1.0"
     # Check follow_redirects

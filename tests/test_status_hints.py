@@ -19,6 +19,9 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 
+import config
+import sync
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import api_client
 import gh_client
@@ -47,43 +50,42 @@ class TestStatusHintsDict:
     """Verify the _STATUS_HINTS constant exists and contains the required entries."""
 
     def test_hints_dict_exists(self):
-        assert hasattr(main, "_STATUS_HINTS")
-        assert isinstance(main._STATUS_HINTS, dict)
+        assert isinstance(config._STATUS_HINTS, dict)
 
     def test_hint_401(self):
-        assert 401 in main._STATUS_HINTS
-        assert "TOKEN" in main._STATUS_HINTS[401]
+        assert 401 in config._STATUS_HINTS
+        assert "TOKEN" in config._STATUS_HINTS[401]
 
     def test_hint_403(self):
-        assert 403 in main._STATUS_HINTS
-        assert "permission" in main._STATUS_HINTS[403].lower()
+        assert 403 in config._STATUS_HINTS
+        assert "permission" in config._STATUS_HINTS[403].lower()
 
     def test_hint_404(self):
-        assert 404 in main._STATUS_HINTS
-        assert "folder" in main._STATUS_HINTS[404].lower()
+        assert 404 in config._STATUS_HINTS
+        assert "folder" in config._STATUS_HINTS[404].lower()
 
     def test_hint_429(self):
-        assert 429 in main._STATUS_HINTS
-        assert "rate" in main._STATUS_HINTS[429].lower()
+        assert 429 in config._STATUS_HINTS
+        assert "rate" in config._STATUS_HINTS[429].lower()
 
     def test_hint_500(self):
-        assert 500 in main._STATUS_HINTS
+        assert 500 in config._STATUS_HINTS
 
     def test_unknown_code_not_in_hints(self):
         # Codes not in the dict should gracefully fall back via .get()
-        assert main._STATUS_HINTS.get(418, "HTTP 418") == "HTTP 418"
+        assert config._STATUS_HINTS.get(418, "HTTP 418") == "HTTP 418"
 
     def test_4xx_hints_are_single_source_of_truth(self):
         """_STATUS_HINTS must reuse _4XX_HINTS values for 401/403/404 (no drift)."""
         for code in (401, 403, 404):
-            assert main._STATUS_HINTS[code] == api_client._4XX_HINTS[code], (
+            assert config._STATUS_HINTS[code] == api_client._4XX_HINTS[code], (
                 f"_STATUS_HINTS[{code}] differs from api_client._4XX_HINTS[{code}]; "
                 "update one dict — not both — to keep them in sync."
             )
 
     def test_500_hint_is_single_source_of_truth(self):
         """_STATUS_HINTS[500] must reference api_client._SERVER_ERROR_HINT (no drift)."""
-        assert main._STATUS_HINTS[500] is api_client._SERVER_ERROR_HINT, (
+        assert config._STATUS_HINTS[500] is api_client._SERVER_ERROR_HINT, (
             "_STATUS_HINTS[500] differs from api_client._SERVER_ERROR_HINT; "
             "update api_client._SERVER_ERROR_HINT — not both — to keep them in sync."
         )
@@ -96,7 +98,7 @@ class TestFetchFolderDataHints:
         err = _make_http_status_error(401)
         with patch("gh_client._gh_get", side_effect=err):
             with pytest.raises(httpx.HTTPStatusError) as exc_info:
-                main.fetch_folder_data("https://example.com/data.json")
+                gh_client.fetch_folder_data("https://example.com/data.json")
         msg = str(exc_info.value)
         assert "TOKEN" in msg
 
@@ -104,7 +106,7 @@ class TestFetchFolderDataHints:
         err = _make_http_status_error(403)
         with patch("gh_client._gh_get", side_effect=err):
             with pytest.raises(httpx.HTTPStatusError) as exc_info:
-                main.fetch_folder_data("https://example.com/data.json")
+                gh_client.fetch_folder_data("https://example.com/data.json")
         msg = str(exc_info.value)
         assert "permission" in msg.lower()
 
@@ -112,7 +114,7 @@ class TestFetchFolderDataHints:
         err = _make_http_status_error(404)
         with patch("gh_client._gh_get", side_effect=err):
             with pytest.raises(httpx.HTTPStatusError) as exc_info:
-                main.fetch_folder_data("https://example.com/data.json")
+                gh_client.fetch_folder_data("https://example.com/data.json")
         msg = str(exc_info.value)
         assert "folder" in msg.lower()
 
@@ -120,7 +122,7 @@ class TestFetchFolderDataHints:
         err = _make_http_status_error(429)
         with patch("gh_client._gh_get", side_effect=err):
             with pytest.raises(httpx.HTTPStatusError) as exc_info:
-                main.fetch_folder_data("https://example.com/data.json")
+                gh_client.fetch_folder_data("https://example.com/data.json")
         msg = str(exc_info.value)
         assert "rate" in msg.lower()
 
@@ -128,7 +130,7 @@ class TestFetchFolderDataHints:
         err = _make_http_status_error(503)
         with patch("gh_client._gh_get", side_effect=err):
             with pytest.raises(httpx.HTTPStatusError) as exc_info:
-                main.fetch_folder_data("https://example.com/data.json")
+                gh_client.fetch_folder_data("https://example.com/data.json")
         msg = str(exc_info.value)
         assert "HTTP 503" in msg
 
@@ -138,7 +140,7 @@ class TestFetchFolderDataHints:
         secret_url = "https://example.com/data.json?token=SUPERSECRET"
         with patch("gh_client._gh_get", side_effect=err):
             with pytest.raises(httpx.HTTPStatusError) as exc_info:
-                main.fetch_folder_data(secret_url)
+                gh_client.fetch_folder_data(secret_url)
         msg = str(exc_info.value)
         assert "SUPERSECRET" not in msg
 
@@ -147,7 +149,7 @@ class TestFetchFolderDataHints:
         with patch("gh_client._gh_get", return_value={"bad": "data"}):
             with patch("gh_client.validate_folder_data", return_value=False):
                 with pytest.raises(KeyError):
-                    main.fetch_folder_data("https://example.com/data.json")
+                    gh_client.fetch_folder_data("https://example.com/data.json")
 
 
 class TestPushRulesBatchHints:
@@ -215,13 +217,12 @@ class TestTimeoutHint:
     """Verify _TIMEOUT_HINT constant and its use in error paths."""
 
     def test_timeout_hint_exists(self):
-        assert hasattr(main, "_TIMEOUT_HINT")
-        assert isinstance(main._TIMEOUT_HINT, str)
+        assert isinstance(api_client._TIMEOUT_HINT, str)
 
     def test_timeout_hint_mentions_network(self):
         assert (
-            "network" in main._TIMEOUT_HINT.lower()
-            or "timed out" in main._TIMEOUT_HINT.lower()
+            "network" in api_client._TIMEOUT_HINT.lower()
+            or "timed out" in api_client._TIMEOUT_HINT.lower()
         )
 
     def test_retry_request_includes_timeout_hint_in_warning(self, caplog):
@@ -238,7 +239,7 @@ class TestTimeoutHint:
 
         with patch("time.sleep"):
             with caplog.at_level("WARNING"):
-                main.api_client._retry_request(request_func, max_retries=3, delay=0.01)
+                api_client._retry_request(request_func, max_retries=3, delay=0.01)
 
         warning_text = " ".join(
             r.message for r in caplog.records if r.levelname == "WARNING"
@@ -248,7 +249,7 @@ class TestTimeoutHint:
             or "timeout" in warning_text.lower()
             or "network" in warning_text.lower()
         )
-        assert main._TIMEOUT_HINT in warning_text
+        assert api_client._TIMEOUT_HINT in warning_text
 
     def test_retry_request_no_timeout_hint_for_non_timeout(self, caplog):
         """_retry_request() should NOT include the timeout hint for non-timeout errors."""
@@ -263,12 +264,12 @@ class TestTimeoutHint:
 
         with patch("time.sleep"):
             with caplog.at_level("WARNING"):
-                main.api_client._retry_request(request_func, max_retries=3, delay=0.01)
+                api_client._retry_request(request_func, max_retries=3, delay=0.01)
 
         warning_text = " ".join(
             r.message for r in caplog.records if r.levelname == "WARNING"
         )
-        assert main._TIMEOUT_HINT not in warning_text
+        assert api_client._TIMEOUT_HINT not in warning_text
 
 
 class TestListExistingFoldersHints:
@@ -286,7 +287,7 @@ class TestListExistingFoldersHints:
         mock_log = MagicMock()
         with patch("sync.folders._api_get", side_effect=err):
             with patch("sync.log", mock_log):
-                result = main.list_existing_folders(mock_client, "profile123")
+                result = sync.list_existing_folders(mock_client, "profile123")
 
         assert result == {}
         error_calls = str(mock_log.error.call_args_list)
@@ -304,7 +305,7 @@ class TestListExistingFoldersHints:
         mock_log = MagicMock()
         with patch("sync.folders._api_get", side_effect=err):
             with patch("sync.log", mock_log):
-                result = main.list_existing_folders(mock_client, "profile123")
+                result = sync.list_existing_folders(mock_client, "profile123")
 
         assert result == {}
         error_calls = str(mock_log.error.call_args_list)
@@ -322,7 +323,7 @@ class TestListExistingFoldersHints:
         mock_log = MagicMock()
         with patch("sync.folders._api_get", side_effect=err):
             with patch("sync.log", mock_log):
-                result = main.list_existing_folders(mock_client, "profile123")
+                result = sync.list_existing_folders(mock_client, "profile123")
 
         assert result == {}
         error_calls = str(mock_log.error.call_args_list)
@@ -336,11 +337,11 @@ class TestListExistingFoldersHints:
         mock_log = MagicMock()
         with patch("sync.folders._api_get", side_effect=err):
             with patch("sync.log", mock_log):
-                result = main.list_existing_folders(mock_client, "profile123")
+                result = sync.list_existing_folders(mock_client, "profile123")
 
         assert result == {}
         error_calls = str(mock_log.error.call_args_list)
-        assert main._TIMEOUT_HINT in error_calls
+        assert api_client._TIMEOUT_HINT in error_calls
 
 
 class TestDeleteFolderHints:
@@ -358,7 +359,7 @@ class TestDeleteFolderHints:
         mock_log = MagicMock()
         with patch("sync._api_delete", side_effect=err):
             with patch("sync.log", mock_log):
-                result = main.delete_folder(
+                result = sync.delete_folder(
                     mock_client, "profile123", "MyFolder", "fid1"
                 )
 
@@ -378,7 +379,7 @@ class TestDeleteFolderHints:
         mock_log = MagicMock()
         with patch("sync._api_delete", side_effect=err):
             with patch("sync.log", mock_log):
-                result = main.delete_folder(
+                result = sync.delete_folder(
                     mock_client, "profile123", "MyFolder", "fid1"
                 )
 
@@ -398,7 +399,7 @@ class TestDeleteFolderHints:
         mock_log = MagicMock()
         with patch("sync._api_delete", side_effect=err):
             with patch("sync.log", mock_log):
-                result = main.delete_folder(
+                result = sync.delete_folder(
                     mock_client, "profile123", "MyFolder", "fid1"
                 )
 
@@ -414,13 +415,13 @@ class TestDeleteFolderHints:
         mock_log = MagicMock()
         with patch("sync._api_delete", side_effect=err):
             with patch("sync.log", mock_log):
-                result = main.delete_folder(
+                result = sync.delete_folder(
                     mock_client, "profile123", "MyFolder", "fid1"
                 )
 
         assert result is False
         error_calls = str(mock_log.error.call_args_list)
-        assert main._TIMEOUT_HINT in error_calls
+        assert api_client._TIMEOUT_HINT in error_calls
 
 
 class TestCreateFolderHints:
@@ -443,7 +444,7 @@ class TestCreateFolderHints:
 
         with patch("sync._api_post", side_effect=err):
             with patch("sync.log", mock_log):
-                result = main.create_folder(ctx, "MyFolder", action)
+                result = sync.create_folder(ctx, "MyFolder", action)
 
         assert result is None
         error_calls = str(mock_log.error.call_args_list)
@@ -466,7 +467,7 @@ class TestCreateFolderHints:
 
         with patch("sync._api_post", side_effect=err):
             with patch("sync.log", mock_log):
-                result = main.create_folder(ctx, "MyFolder", action)
+                result = sync.create_folder(ctx, "MyFolder", action)
 
         assert result is None
         error_calls = str(mock_log.error.call_args_list)
@@ -489,7 +490,7 @@ class TestCreateFolderHints:
 
         with patch("sync._api_post", side_effect=err):
             with patch("sync.log", mock_log):
-                result = main.create_folder(ctx, "MyFolder", action)
+                result = sync.create_folder(ctx, "MyFolder", action)
 
         assert result is None
         error_calls = str(mock_log.error.call_args_list)
@@ -505,7 +506,7 @@ class TestCreateFolderHints:
 
         with patch("sync._api_post", side_effect=KeyError("missing_key")):
             with patch("sync.log", mock_log):
-                result = main.create_folder(ctx, "MyFolder", action)
+                result = sync.create_folder(ctx, "MyFolder", action)
 
         assert result is None
         error_calls = str(mock_log.error.call_args_list)
@@ -524,12 +525,12 @@ class TestVerifyAccessHints:
         mock_log = MagicMock()
         with patch("sync.log", mock_log):
             with patch("time.sleep"):
-                result = main.verify_access_and_get_folders(mock_client, "profile123")
+                result = sync.verify_access_and_get_folders(mock_client, "profile123")
 
         assert result is None
         # Collect all error log message strings
         error_calls = str(mock_log.error.call_args_list)
-        assert main._TIMEOUT_HINT in error_calls
+        assert api_client._TIMEOUT_HINT in error_calls
 
     def test_no_timeout_hint_for_non_timeout_error(self):
         mock_client = MagicMock()
@@ -540,11 +541,11 @@ class TestVerifyAccessHints:
         mock_log = MagicMock()
         with patch("sync.log", mock_log):
             with patch("time.sleep"):
-                result = main.verify_access_and_get_folders(mock_client, "profile123")
+                result = sync.verify_access_and_get_folders(mock_client, "profile123")
 
         assert result is None
         error_calls = str(mock_log.error.call_args_list)
-        assert main._TIMEOUT_HINT not in error_calls
+        assert api_client._TIMEOUT_HINT not in error_calls
 
 
 class TestConnectErrorHint:
@@ -566,7 +567,7 @@ class TestConnectErrorHint:
 
         with patch("sync.folders._api_get", side_effect=self._connect_error()):
             with patch("sync.log", mock_log):
-                result = main.list_existing_folders(mock_client, "profile123")
+                result = sync.list_existing_folders(mock_client, "profile123")
 
         assert result == {}
         error_calls = str(mock_log.error.call_args_list)
@@ -581,7 +582,7 @@ class TestConnectErrorHint:
 
         with patch("sync.folders._api_get", side_effect=err):
             with patch("sync.log", mock_log):
-                result = main.list_existing_folders(mock_client, "profile123")
+                result = sync.list_existing_folders(mock_client, "profile123")
 
         assert result == {}
         error_calls = str(mock_log.error.call_args_list)
@@ -594,7 +595,7 @@ class TestConnectErrorHint:
 
         with patch("sync._api_delete", side_effect=self._connect_error()):
             with patch("sync.log", mock_log):
-                result = main.delete_folder(
+                result = sync.delete_folder(
                     mock_client, "profile123", "MyFolder", "fid1"
                 )
 
@@ -611,7 +612,7 @@ class TestConnectErrorHint:
 
         with patch("sync._api_delete", side_effect=err):
             with patch("sync.log", mock_log):
-                result = main.delete_folder(
+                result = sync.delete_folder(
                     mock_client, "profile123", "MyFolder", "fid1"
                 )
 
@@ -627,7 +628,7 @@ class TestConnectErrorHint:
 
         with patch("sync.log", mock_log):
             with patch("time.sleep"):
-                result = main.verify_access_and_get_folders(mock_client, "profile123")
+                result = sync.verify_access_and_get_folders(mock_client, "profile123")
 
         assert result is None
         error_calls = str(mock_log.error.call_args_list)
@@ -643,7 +644,7 @@ class TestConnectErrorHint:
 
         with patch("sync.log", mock_log):
             with patch("time.sleep"):
-                result = main.verify_access_and_get_folders(mock_client, "profile123")
+                result = sync.verify_access_and_get_folders(mock_client, "profile123")
 
         assert result is None
         error_calls = str(mock_log.error.call_args_list)

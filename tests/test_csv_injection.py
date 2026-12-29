@@ -2,10 +2,11 @@ import os
 import sys
 import unittest
 
+import validation
+
 # Add root to path to import main
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import main
 
 
 class TestCSVInjection(unittest.TestCase):
@@ -24,7 +25,7 @@ class TestCSVInjection(unittest.TestCase):
         ]
 
         for inp in dangerous_inputs:
-            sanitized = main.sanitize_for_log(inp)
+            sanitized = validation.sanitize_for_log(inp)
             # Should keep quotes (repr adds them)
             # repr("=...") -> "'=...'"
             # So sanitized should start with ' or "
@@ -49,7 +50,7 @@ class TestCSVInjection(unittest.TestCase):
         ]
 
         for inp in safe_inputs:
-            sanitized = main.sanitize_for_log(inp)
+            sanitized = validation.sanitize_for_log(inp)
             # Should NOT start with quote (unless repr escaped something inside and used different quotes, but for simple strings it shouldn't)
             # Actually, repr("NormalString") is 'NormalString'. Stripped -> NormalString.
             # repr("Folder Name") is 'Folder Name'. Stripped -> Folder Name.
@@ -63,8 +64,8 @@ class TestCSVInjection(unittest.TestCase):
 
     def test_empty_input(self):
         """Verify empty input handling."""
-        self.assertEqual(main.sanitize_for_log(""), "")
-        self.assertEqual(main.sanitize_for_log(None), "None")
+        self.assertEqual(validation.sanitize_for_log(""), "")
+        self.assertEqual(validation.sanitize_for_log(None), "None")
 
 
 if __name__ == "__main__":

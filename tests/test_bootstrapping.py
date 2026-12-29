@@ -50,8 +50,8 @@ def test_main_reloads_token_from_env(monkeypatch):
         ) as mock_load_dotenv_call,
         patch("main.parse_args", return_value=mock_args),
         patch("main.check_env_permissions", mock_check_perms),
-        patch("main.warm_up_cache", mock_warm_up),
-        patch("main.sync_profile", mock_sync),
+        patch("gh_client.warm_up_cache", mock_warm_up),
+        patch("sync.sync_profile", mock_sync),
         patch("sys.stdin.isatty", return_value=False),
     ):  # Non-interactive
         # 3. Run main()

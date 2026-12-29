@@ -7,6 +7,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+import config
+import models
 import sync  # noqa: E402
 
 TEST_TOKEN = "test-token-" + secrets.token_hex(8)
@@ -37,16 +39,13 @@ def mock_env(monkeypatch):
 
 def test_delete_workers_constant_exists(mock_env):
     """Test that DELETE_WORKERS constant is defined."""
-    import main
 
-    assert hasattr(main, "DELETE_WORKERS")
-    assert isinstance(main.DELETE_WORKERS, int)
-    assert main.DELETE_WORKERS == 3  # Conservative value for rate limiting
+    assert isinstance(config.DELETE_WORKERS, int)
+    assert config.DELETE_WORKERS == 3  # Conservative value for rate limiting
 
 
 def test_parallel_deletion_uses_threadpool(mock_env, monkeypatch, tmp_path):
     """Test that parallel deletion uses ThreadPoolExecutor with correct workers."""
-    import main
 
     # Mock dependencies
     mock_client = MagicMock()
@@ -93,8 +92,8 @@ def test_parallel_deletion_uses_threadpool(mock_env, monkeypatch, tmp_path):
             super().__init__(*args, **kwargs)
 
     with patch("concurrent.futures.ThreadPoolExecutor", TrackedExecutor):
-        main.sync_profile(
-            main.SyncProfileOptions(
+        sync.sync_profile(
+            models.SyncProfileOptions(
                 profile_id="test-profile",
                 folder_urls=["url1", "url2"],
                 token=TEST_TOKEN,
@@ -105,12 +104,12 @@ def test_parallel_deletion_uses_threadpool(mock_env, monkeypatch, tmp_path):
     # Verify ThreadPoolExecutor was called with DELETE_WORKERS
     delete_executor_found = False
     for call in executor_calls:
-        if call.get("max_workers") == main.DELETE_WORKERS:
+        if call.get("max_workers") == config.DELETE_WORKERS:
             delete_executor_found = True
             break
 
     assert delete_executor_found, (
-        f"Expected ThreadPoolExecutor with max_workers={main.DELETE_WORKERS} "
+        f"Expected ThreadPoolExecutor with max_workers={config.DELETE_WORKERS} "
         f"for deletion, but got calls: {executor_calls}"
     )
 
@@ -165,8 +164,8 @@ def test_parallel_deletion_handles_exceptions(mock_env, monkeypatch, tmp_path):
     monkeypatch.setattr(main.log, "error", mock_error)
 
     # Should not crash, should log error
-    main.sync_profile(
-        main.SyncProfileOptions(
+    sync.sync_profile(
+        models.SyncProfileOptions(
             profile_id="test-profile",
             folder_urls=["url"],
             token=TEST_TOKEN,
@@ -229,8 +228,8 @@ def test_parallel_deletion_sanitizes_exception(mock_env, monkeypatch, tmp_path):
     monkeypatch.setattr(main.log, "error", mock_error)
 
     # Run sync
-    main.sync_profile(
-        main.SyncProfileOptions(
+    sync.sync_profile(
+        models.SyncProfileOptions(
             profile_id="test-profile",
             folder_urls=["url"],
             token=TEST_TOKEN,
