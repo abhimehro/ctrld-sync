@@ -249,15 +249,16 @@ def _recover_pending_for_profile(
     batch_executor: concurrent.futures.Executor,
 ) -> bool:
     """Recover an unresolved snapshot using a seeded remote rule set."""
+    if load_snapshot(options.profile_id) is None:
+        return True
+
     existing_folders = sync.verify_access_and_get_folders(client, options.profile_id)
     if existing_folders is None:
-        if load_snapshot(options.profile_id) is not None:
-            sync.log.error(
-                "Cannot recover profile %s: folder listing failed while a snapshot exists",
-                sanitize_for_log(options.profile_id),
-            )
-            return False
-        return True
+        sync.log.error(
+            "Cannot recover profile %s: folder listing failed while a snapshot exists",
+            sanitize_for_log(options.profile_id),
+        )
+        return False
 
     existing_rules = _seed_existing_rules(
         client, options.profile_id, existing_folders
@@ -410,8 +411,7 @@ def _sync_profile_live(
         return _apply_folders_with_recovery(
             ctx,
             folder_data_list,
-            deletions_pending_recovery=bool(prepared.deleted_folders)
-            or prepared.deletion_occurred,
+            deletions_pending_recovery=bool(prepared.deleted_folders),
         )
 
 
