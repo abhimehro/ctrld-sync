@@ -27,7 +27,8 @@ def escape_val(val):
 
 
 def _strip_inline_comment(raw_val: str) -> tuple[str, bool]:
-    """Strip an unquoted dotenv-style inline comment (whitespace + '#')."""
+    """Strip only a dotenv-style inline comment, preserving literals and trailing entries."""
+    leading_ws = len(raw_val) - len(raw_val.lstrip())
     val = raw_val.strip()
     if not val:
         return "", False
@@ -44,10 +45,22 @@ def _strip_inline_comment(raw_val: str) -> tuple[str, bool]:
                 continue
             if ch == closing:
                 tail = val[idx + 1 :]
-                return val[: idx + 1], bool(tail.strip().startswith("#"))
+                if not tail:
+                    return val, False
+                if tail.lstrip().startswith("#"):
+                    return val[: idx + 1], True
+                # Preserve non-comment trailing content (e.g. "url",def456);
+                # strip only a whitespace-preceded inline comment after it.
+                tail_parts = re.split(r"\s+#", tail, maxsplit=1)
+                if len(tail_parts) == 2:
+                    return val[: idx + 1] + tail_parts[0], True
+                return val, False
         return val, False
     if val.startswith("#"):
-        return "", True
+        # python-dotenv requires whitespace between '=' and '#' for a comment.
+        if leading_ws > 0:
+            return "", True
+        return val, False
     parts = re.split(r"\s+#", val, maxsplit=1)
     if len(parts) == 2:
         return parts[0].strip(), True
@@ -170,8 +183,13 @@ def _describe_dry_run_changes(
                 val_no_comment, had_comment = _strip_inline_comment(val)
                 if had_comment:
                     inline_comment_count += 1
+                    nl = "\n" if ln.endswith(("\n", "\r")) else ""
+                    kept_no_comment_lines.append(f"{key}={val_no_comment}{nl}")
+                else:
+                    kept_no_comment_lines.append(
+                        ln.replace("\r\n", "\n").replace("\r", "\n")
+                    )
                 kept_lines.append(ln)
-                kept_no_comment_lines.append(f"{key}={val_no_comment}\n")
             else:
                 extra_assignment_count += 1
 

@@ -102,3 +102,80 @@ def test_escape_val():
     assert fix_env.escape_val('val"ue') == 'val\\"ue'
     assert fix_env.escape_val("val\\ue") == "val\\\\ue"
     assert fix_env.escape_val('val\\"ue') == 'val\\\\\\"ue'
+
+
+def test_fix_env_preserves_trailing_profiles_after_quoted_url(tmp_path, monkeypatch):
+    """Never drop trailing comma-separated profiles after a quoted value."""
+    monkeypatch.chdir(tmp_path)
+    env_file = tmp_path / ".env"
+    original = (
+        'TOKEN="api.1234567890abcdef"\n'
+        'PROFILE="https://controld.com/dashboard/profiles/abc123/filters",def456\n'
+    )
+    env_file.write_text(original, encoding="utf-8")
+    os.chmod(env_file, 0o600)
+
+    assert fix_env.fix_env(dry_run=True) is True
+    assert env_file.read_text(encoding="utf-8") == original
+
+    assert fix_env.fix_env(dry_run=False) is True
+    repaired = env_file.read_text(encoding="utf-8")
+    assert "abc123" in repaired
+    assert ",def456" in repaired
+
+
+def test_fix_env_preserves_hash_prefixed_token_literal_and_strips_inline_comment(
+    tmp_path, monkeypatch
+):
+    """TOKEN=#example stays literal while whitespace-preceded inline comments strip."""
+    # Parser directly preserves short literal '#example' (pre-existing swap
+    # heuristic treats <20-char non-'api.' TOKEN values as PROFILEs).
+    assert fix_env._parse_env_content("TOKEN=#example\nPROFILE=12345abc # primary\n") == {
+        "TOKEN": "#example",
+        "PROFILE": "12345abc",
+    }
+
+    monkeypatch.chdir(tmp_path)
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "TOKEN=#example_1234567890abcdef\nPROFILE=12345abc # primary\n",
+        encoding="utf-8",
+    )
+    os.chmod(env_file, 0o600)
+
+    assert fix_env.fix_env(dry_run=False) is True
+    repaired = env_file.read_text(encoding="utf-8")
+    assert 'TOKEN="#example_1234567890abcdef"' in repaired
+    assert 'PROFILE="12345abc"' in repaired
+
+
+def test_fix_env_dry_run_and_error_edge_cases(tmp_path, monkeypatch, capsys):
+    """Cover formatting preview alongside comments, invalid UTF-8, and missing-file hint."""
+    monkeypatch.chdir(tmp_path)
+    env_file = tmp_path / ".env"
+
+    # Canonical values with trailing spaces + standalone comment must report both.
+    content_with_comment_and_spaces = (
+        '# note\nTOKEN="api.1234567890abcdef"\nPROFILE="12345abc"   \n'
+    )
+    env_file.write_text(content_with_comment_and_spaces, encoding="utf-8")
+    os.chmod(env_file, 0o600)
+    assert fix_env.fix_env(dry_run=True) is True
+    out = capsys.readouterr().out
+    assert "comment line" in out
+    assert "standardize quotes and formatting" in out
+    assert env_file.read_text(encoding="utf-8") == content_with_comment_and_spaces
+
+    # Invalid UTF-8 bytes must fail cleanly without rewriting .env.
+    env_file.write_bytes(b"\xff\xfe")
+    assert fix_env.fix_env(dry_run=False) is False
+    err = capsys.readouterr().err
+    assert "UTF-8" in err
+    assert env_file.read_bytes() == b"\xff\xfe"
+
+    # Missing .env must recommend owner-only permissions and avoid running main.py.
+    env_file.unlink()
+    assert fix_env.fix_env(dry_run=False) is False
+    missing_err = capsys.readouterr().err
+    assert "0600" in missing_err
+    assert "main.py" not in missing_err
