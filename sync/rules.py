@@ -13,6 +13,42 @@ from display import pluralize
 from validation import is_valid_rule, sanitize_for_log
 
 
+def _fetch_root_rules(client: httpx.Client, profile_id: str) -> list[str]:
+    """Fetch root-level rule PKs, returning an empty list on HTTP failure."""
+    try:
+        data = sync._api_get(client, f"{config.API_BASE}/{profile_id}/rules").json()
+        root_rules = data.get("body", {}).get("rules", [])
+        return [pk for rule in root_rules if (pk := rule.get("PK"))]
+    except httpx.HTTPError as e:
+        sync.log.debug(
+            "Could not fetch root-level rules (will proceed with folder rules only): %s",
+            sanitize_for_log(e),
+        )
+        return []
+
+
+def _fetch_folder_rules(
+    client: httpx.Client, profile_id: str, folder_id: str
+) -> list[str]:
+    """Fetch rule PKs for a single folder, logging and skipping on error."""
+    try:
+        data = sync._api_get(
+            client, f"{config.API_BASE}/{profile_id}/rules/{folder_id}"
+        ).json()
+        folder_rules = data.get("body", {}).get("rules", [])
+        return [pk for rule in folder_rules if (pk := rule.get("PK"))]
+    except httpx.HTTPError as e:
+        msg = "Could not fetch rules for folder %s (will skip): %s"
+        sync.log.debug(msg, folder_id, sanitize_for_log(e))
+        return []
+    except Exception as e:
+        # Individual folder failure should not crash the overall sync.
+        sync.log.warning(
+            f"Error fetching rules for folder {folder_id}: {sanitize_for_log(e)}"
+        )
+        return []
+
+
 def get_all_existing_rules(
     client: httpx.Client,
     profile_id: str,
@@ -25,63 +61,42 @@ def get_all_existing_rules(
     Uses known_folders to avoid redundant API calls when provided.
     Returns set of rule IDs.
     """
-    all_rules = set()
-
-    def _fetch_folder_rules(folder_id: str) -> list[str]:
-        try:
-            data = sync._api_get(
-                client, f"{config.API_BASE}/{profile_id}/rules/{folder_id}"
-            ).json()
-            folder_rules = data.get("body", {}).get("rules", [])
-            return [pk for rule in folder_rules if (pk := rule.get("PK"))]
-        except httpx.HTTPError as e:
-            sync.log.debug(
-                "Could not fetch rules for folder %s (will skip): %s",
-                folder_id,
-                sanitize_for_log(e),
-            )
-            return []
-        except Exception as e:
-            # We log error but don't stop the whole process;
-            # individual folder failure shouldn't crash the sync
-            sync.log.warning(
-                f"Error fetching rules for folder {folder_id}: {sanitize_for_log(e)}"
-            )
-            return []
+    all_rules: set[str] = set()
 
     try:
-        try:
-            data = sync._api_get(client, f"{config.API_BASE}/{profile_id}/rules").json()
-            root_rules = data.get("body", {}).get("rules", [])
-            all_rules.update([pk for rule in root_rules if (pk := rule.get("PK"))])
-        except httpx.HTTPError as e:
-            sync.log.debug(
-                "Could not fetch root-level rules (will proceed with folder rules only): %s",
-                sanitize_for_log(e),
-            )
+        all_rules.update(_fetch_root_rules(client, profile_id))
 
-        if known_folders is not None:
-            folders = known_folders
-        else:
-            folders = sync.list_existing_folders(client, profile_id)
+        folders = (
+            known_folders
+            if known_folders is not None
+            else sync.list_existing_folders(client, profile_id)
+        )
+        folder_ids = list(folders.values())
 
-        # Using 5 workers to be safe with rate limits, though GETs are usually cheaper.
-        with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
-            future_to_folder = {
-                executor.submit(_fetch_folder_rules, folder_id): folder_id
-                for folder_name, folder_id in folders.items()
-            }
+        if len(folder_ids) == 1:
+            all_rules.update(_fetch_folder_rules(client, profile_id, folder_ids[0]))
+        elif len(folder_ids) > 1:
+            # Cap at 5 workers to stay friendly with API rate limits.
+            with concurrent.futures.ThreadPoolExecutor(
+                max_workers=min(5, len(folder_ids))
+            ) as executor:
+                future_to_folder = {
+                    executor.submit(
+                        _fetch_folder_rules, client, profile_id, folder_id
+                    ): folder_id
+                    for folder_id in folder_ids
+                }
 
-            for future in concurrent.futures.as_completed(future_to_folder):
-                try:
-                    result = future.result()
-                    if result:
-                        all_rules.update(result)
-                except Exception as e:
-                    folder_id = future_to_folder[future]
-                    sync.log.warning(
-                        f"Failed to fetch rules for folder ID {folder_id}: {sanitize_for_log(e)}"
-                    )
+                for future in concurrent.futures.as_completed(future_to_folder):
+                    try:
+                        result = future.result()
+                        if result:
+                            all_rules.update(result)
+                    except Exception as e:
+                        folder_id = future_to_folder[future]
+                        sync.log.warning(
+                            f"Failed to fetch rules for folder ID {folder_id}: {sanitize_for_log(e)}"
+                        )
 
         sync.log.info(f"Total existing rules across all folders: {len(all_rules):,}")
         return all_rules
