@@ -50,11 +50,9 @@ def get_all_existing_rules(
             return []
 
     try:
-        # Get rules from root
         try:
             data = sync._api_get(client, f"{config.API_BASE}/{profile_id}/rules").json()
             root_rules = data.get("body", {}).get("rules", [])
-            # OPTIMIZATION: C-speed list comprehension with bulk update is faster than Python for-loop
             all_rules.update([pk for rule in root_rules if (pk := rule.get("PK"))])
         except httpx.HTTPError as e:
             sync.log.debug(
@@ -62,14 +60,11 @@ def get_all_existing_rules(
                 sanitize_for_log(e),
             )
 
-        # Get rules from folders in parallel
-        # Optimization: Use known_folders if provided to avoid redundant API call
         if known_folders is not None:
             folders = known_folders
         else:
             folders = sync.list_existing_folders(client, profile_id)
 
-        # Parallelize fetching rules from folders.
         # Using 5 workers to be safe with rate limits, though GETs are usually cheaper.
         with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
             future_to_folder = {
@@ -118,7 +113,6 @@ def _log_filtering_results(
     skipped_unsafe = len(unique_hostnames_dict) - len(filtered_hostnames)
 
     if skipped_unsafe > 0:
-        # SLOW PATH: Only iterate again to log if we actually found unsafe rules
         is_safe = is_valid_rule
         sanitized_folder = sanitize_for_log(folder_name)
         for h in unique_hostnames_dict:

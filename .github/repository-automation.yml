@@ -57,11 +57,11 @@ automation:
         optional: false
         timeout_seconds: 1200
       - name: mypy type check
-        run: uv run mypy main.py
+        run: uv run mypy main.py models.py validation.py config.py display/ gh_client.py sync/ api_client.py cache.py fix_env.py
         optional: false
         timeout_seconds: 1200
       - name: pytest with coverage
-        run: uv run pytest tests/ -n auto -v --tb=short --cov=main --cov=fix_env --cov-report=term-missing
+        run: uv run pytest tests/ test_main.py -n auto -v --tb=short --cov=main --cov=models --cov=validation --cov=config --cov=display --cov=gh_client --cov=sync --cov=api_client --cov=cache --cov=fix_env --cov-report=term-missing --cov-report=xml
         optional: false
         timeout_seconds: 2400
       - name: pre-commit hygiene

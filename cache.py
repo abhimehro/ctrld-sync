@@ -237,7 +237,7 @@ def save_disk_cache() -> None:
                 encoding="utf-8",
             ) as f:
                 temp_path = Path(f.name)
-                # ⚡ Bolt: Compact JSON serialization reduces disk I/O and CPU overhead
+                # Compact JSON reduces disk I/O on large blocklist caches.
                 json.dump(_disk_cache, f, separators=(",", ":"))
 
             # POSIX guarantees rename is atomic.

@@ -356,19 +356,12 @@ def prompt_for_interactive_restart(profile_ids: list[str]) -> bool:
     if not _get_interactive_restart_confirmation():
         return False
 
-    # Prepare environment for the new process
-    # Pass the current token to avoid re-prompting if it was entered interactively
     if TOKEN:
         os.environ["TOKEN"] = TOKEN
 
-    # Construct command arguments
-    # Use sys.argv filtering to preserve all user-provided flags (even future ones)
-    # while removing --dry-run to switch to live mode.
     clean_argv = [arg for arg in sys.argv[1:] if arg != "--dry-run"]
     new_argv = [sys.executable, sys.argv[0]] + clean_argv
 
-    # If --profiles wasn't in original args (meaning it came from env/input),
-    # inject it explicitly so the user doesn't have to re-enter it.
     if "--profiles" not in sys.argv and profile_ids:
         new_argv.extend(["--profiles", ",".join(profile_ids)])
 
@@ -557,7 +550,6 @@ def _apply_runtime_settings(cfg: dict[str, Any] | None) -> None:
     batch_size = settings.get("batch_size")
     if _is_valid_positive_int(batch_size):
         config.BATCH_SIZE = batch_size
-        # Regenerate BATCH_KEYS since BATCH_SIZE changed
         config.BATCH_KEYS = [f"hostnames[{i}]" for i in range(batch_size)]
 
     delete_workers = settings.get("delete_workers")
@@ -637,7 +629,6 @@ def main() -> bool:
     if cfg is not None:
         _apply_runtime_settings(cfg)
 
-    # Interactive prompts for missing config
     if not args.dry_run and sys.stdin.isatty():
         _prompt_for_missing_config(profile_ids)
 
@@ -757,18 +748,14 @@ def main() -> bool:
         dry_run=args.dry_run,
     )
 
-    # Success Delight
     if success_count > 0 and not args.dry_run:
         print_success_message(profile_ids, success_count, total)
 
-    # Dry Run Next Steps
     if args.dry_run and _print_dry_run_next_steps(args, profile_ids, all_success):
         return True
 
-    # Display execution statistics and rate limit status
     display_statistics()
 
-    # Save cache to disk after successful sync (non-fatal if it fails)
     if not args.dry_run:
         save_disk_cache()
 

@@ -35,8 +35,9 @@ The Control D API has strict rate limits. Existing safeguards:
 - Conservative DELETE_WORKERS=3 for parallel deletes
 - Batch size of 500 items per request (empirically chosen)
 
-**Never increase parallelism without first implementing rate limit header
-parsing.**
+Rate-limit headers (`X-RateLimit-*`) and `Retry-After` on 429 are parsed in
+`api_client.py`; still treat parallelism increases as a security and stability
+review, not a quick win.
 
 ### Batch Size Rationale
 
@@ -49,14 +50,14 @@ logic (exponential backoff with jitter).
 ### Quick Synthetic Benchmarks
 
 ```bash
-# Measure cache effectiveness (after implementation)
-python main.py --dry-run  # Should show cache stats
+# Measure cache effectiveness
+uv run python main.py --dry-run  # Summary includes cache stats when populated
 
 # Measure rule validation performance
-pytest tests/test_security.py -v  # Look for slow tests
+uv run pytest tests/test_security.py -v  # Look for slow tests
 
-# Profile memory usage
-python -m memory_profiler main.py --dry-run
+# Profile memory usage (memory_profiler is not a project dependency; install ad hoc)
+uv run python -m memory_profiler main.py --dry-run
 ```
 
 ### Realistic User Journey Tests
@@ -64,11 +65,11 @@ python -m memory_profiler main.py --dry-run
 ```bash
 # Cold start (clear cache first)
 rm -rf ~/.cache/ctrld-sync/blocklists.json
-time python main.py --dry-run
+time uv run python main.py --dry-run
 
 # Warm cache (run twice)
-time python main.py --dry-run
-time python main.py --dry-run  # Second run should be faster
+time uv run python main.py --dry-run
+time uv run python main.py --dry-run  # Second run should be faster
 ```
 
 ### CI Performance Tracking
@@ -123,7 +124,7 @@ Before making changes:
 pytest --durations=10 > baseline-tests.txt
 
 # Run actual sync and record metrics
-python main.py --dry-run > baseline-sync.txt 2>&1
+uv run python main.py --dry-run > baseline-sync.txt 2>&1
 ```
 
 ### 3. Implement Change
@@ -140,7 +141,7 @@ pytest --durations=10 > optimized-tests.txt
 diff baseline-tests.txt optimized-tests.txt
 
 # Compare sync performance
-python main.py --dry-run > optimized-sync.txt 2>&1
+uv run python main.py --dry-run > optimized-sync.txt 2>&1
 diff baseline-sync.txt optimized-sync.txt
 ```
 

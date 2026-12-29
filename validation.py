@@ -72,7 +72,7 @@ _token: str = ""
 # Prefixes that can trigger CSV/formula injection in spreadsheet software.
 _CSV_INJECTION_PREFIXES = ("=", "+", "-", "@")
 
-# Sentinel values for validate_folder_data helper decomposition.
+# Internal sentinels for validate_folder_data decomposition.
 _INVALID = object()
 _MISSING = object()
 
@@ -225,8 +225,7 @@ def _is_allowed_blocklist_domain(
 ) -> bool:
     if hostname in allowed_domains:
         return True
-    # Bolt: Using str.find() and slicing instead of str.split() and str.join()
-    # to avoid memory allocation overhead and improve execution speed for subdomain checking.
+    # Walk suffixes with find/slice to avoid split/join allocations on long hostnames.
     idx = hostname.find(".")
     while idx != -1:
         if hostname[idx + 1 :] in allowed_domains:
@@ -413,7 +412,6 @@ def is_valid_folder_name(name: str) -> bool:
     if len(name) > MAX_FOLDER_NAME_LENGTH:
         return False
 
-    # Check for dangerous characters (pre-compiled at module level for performance)
     if not _ALL_FORBIDDEN_FOLDER_CHARS.isdisjoint(name):
         return False
 
@@ -428,7 +426,6 @@ def is_valid_folder_name(name: str) -> bool:
 
 
 def _is_valid_rule_list(rules_list: Any) -> bool:
-    """Helper to quickly validate a list of rules without generator overhead."""
     if not isinstance(rules_list, list):
         return False
     for r in rules_list:

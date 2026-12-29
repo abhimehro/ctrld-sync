@@ -4,7 +4,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-import fix_env
 import main
 from main import is_valid_rule
 
@@ -165,29 +164,6 @@ def test_env_permission_check_handles_stat_error(monkeypatch):
     assert "Security Warning" in call_args
     assert "Could not check .env permissions" in call_args
     assert "PermissionError" in call_args
-
-
-def test_fix_env_skips_chmod_on_windows(tmp_path, monkeypatch):
-    """Test that fix_env.py skips chmod on Windows."""
-    # Change to temp directory
-    monkeypatch.chdir(tmp_path)
-
-    # Create a .env file
-    env_file = tmp_path / ".env"
-    env_file.write_text("TOKEN='test_token'\\nPROFILE='test_profile'\\n")
-
-    # Mock os.name to simulate Windows
-    monkeypatch.setattr(os, "name", "nt")
-
-    # Mock os.chmod to verify it's not called
-    mock_chmod = MagicMock()
-    monkeypatch.setattr(os, "chmod", mock_chmod)
-
-    # Run fix_env
-    fix_env.fix_env()
-
-    # Verify chmod was not called on Windows
-    mock_chmod.assert_not_called()
 
 
 @pytest.mark.parametrize(

@@ -26,7 +26,7 @@ jobs:
 
       - name: Install github_changelog_generator
         run: |
-          gem install github_changelog_generator --user-install
+          gem install github_changelog_generator -v 1.18.1 --user-install
           GEM_BIN_DIR="$(ruby -e 'puts Gem.user_dir')/bin"
           echo "PATH=$GEM_BIN_DIR:$PATH" >> $GITHUB_ENV
 
