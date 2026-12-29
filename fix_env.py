@@ -114,9 +114,34 @@ def _describe_dry_run_changes(
         "PROFILE", ""
     ):
         changes.append("swap/correct TOKEN and PROFILE assignments")
-    if new_content != content:
+
+    raw_lines = content.splitlines(keepends=True)
+    extra_keys = [k for k in parsed if k not in {"TOKEN", "PROFILE"}]
+    has_non_assignment = any(ln.strip() and "=" not in ln for ln in raw_lines)
+    kept_lines = [
+        ln
+        for ln in raw_lines
+        if "=" in ln and ln.split("=", 1)[0].strip() in {"TOKEN", "PROFILE"}
+    ]
+    kept_text = "".join(kept_lines)
+    if extra_keys:
+        changes.append(
+            f"remove {len(extra_keys)} non-TOKEN/PROFILE assignment(s) (only TOKEN and PROFILE are kept)"
+        )
+    if has_non_assignment:
+        changes.append("remove comments or non-assignment lines")
+    if "\r" in kept_text:
+        changes.append("normalize line endings to LF")
+    kept_lf = kept_text.replace("\r\n", "\n").replace("\r", "\n")
+    if kept_lf != new_content or (
+        new_content != content
+        and not extra_keys
+        and not has_non_assignment
+        and "\r" not in kept_text
+    ):
         changes.append("standardize quotes and formatting")
-    if mode != 0o600:
+
+    if mode is not None and mode != 0o600:
         changes.append("set permissions to 600")
     return changes
 
@@ -146,13 +171,22 @@ def fix_env(dry_run: bool = False) -> bool:
         return False
 
     try:
-        with open(".env", encoding="utf-8") as f:
+        with open(".env", encoding="utf-8", newline="") as f:
             content = f.read()
-            mode: int | None = stat.S_IMODE(os.fstat(f.fileno()).st_mode)
+            mode: int | None = (
+                None if os.name == "nt" else stat.S_IMODE(os.fstat(f.fileno()).st_mode)
+            )
     except FileNotFoundError:
         print("Error: No .env file found in the current directory.", file=sys.stderr)
         print(
-            "Hint: Create a .env file with TOKEN and PROFILE, or run 'python main.py' for interactive setup.",
+            'Hint: Create a .env file in this directory with TOKEN="..." and PROFILE="..." before re-running.',
+            file=sys.stderr,
+        )
+        return False
+    except UnicodeDecodeError as e:
+        print(f"Error reading .env: file is not valid UTF-8 ({e}).", file=sys.stderr)
+        print(
+            "Hint: Resave .env with UTF-8 encoding and re-run.",
             file=sys.stderr,
         )
         return False
@@ -178,6 +212,10 @@ def fix_env(dry_run: bool = False) -> bool:
         )
         if changes:
             print(f"Dry run: would update .env ({', '.join(changes)}).")
+        elif os.name == "nt":
+            print(
+                "Dry run: .env is already normalized. Please verify .env is only readable by your user."
+            )
         else:
             print("Dry run: .env is already normalized with 600 permissions.")
         return True
@@ -186,7 +224,12 @@ def fix_env(dry_run: bool = False) -> bool:
         print(
             "Fixed .env file: standardized quotes and corrected variable assignments."
         )
-        print("Security: .env permissions set to 600 (read/write only by owner).")
+        if os.name == "nt":
+            print(
+                "Security: Please verify .env is only readable by your user (Windows ACLs are not managed here)."
+            )
+        else:
+            print("Security: .env permissions set to 600 (read/write only by owner).")
         return True
 
     return False
