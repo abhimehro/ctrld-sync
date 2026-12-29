@@ -40,8 +40,8 @@ def test_fetch_all_folder_data_revalidates_warmed_cache(monkeypatch, caplog):
 
 
 def test_fetch_all_folder_data_skips_invalid_action_per_url_and_logs(
-    monkeypatch, caplog
-):
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """One bad action source must be skipped with URL logging without blocking siblings."""
     bad_group_url = "https://example.com/bad-group-action.json"
     bad_rg_url = "https://example.com/bad-rg-action.json"
@@ -84,7 +84,7 @@ def test_fetch_all_folder_data_skips_invalid_action_per_url_and_logs(
     assert "rule_groups[0].action" in caplog.text
 
     # (b) Even if fetch_folder_data returns an unvalidated payload with do=9.
-    def fake_fetch(url: str):
+    def fake_fetch(url: str) -> dict[str, object]:
         return bad_group_data if url == bad_group_url else good_data
 
     caplog.clear()
@@ -100,7 +100,7 @@ def test_fetch_all_folder_data_skips_invalid_action_per_url_and_logs(
     assert bad_group_url in caplog.text
 
 
-def test_extract_rule_action_validation_edge_cases():
+def test_extract_rule_action_validation_edge_cases() -> None:
     """Verify binary action defaults, numeric-string normalization, and rejections."""
     assert _extract_rule_action() == RuleAction(do=0, status=1)
     assert _extract_rule_action({}) == RuleAction(do=0, status=1)

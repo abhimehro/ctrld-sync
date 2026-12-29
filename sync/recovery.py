@@ -24,7 +24,7 @@ from typing import Any
 
 from cache import get_cache_dir
 from models import FolderData, SyncContext
-from validation import sanitize_for_log
+from validation import is_valid_rule, sanitize_for_log
 
 log = logging.getLogger("sync")
 
@@ -284,8 +284,10 @@ def _pending_deleted_names(
     return pending
 
 
-def _strip_empty_rule_groups(folder_data: FolderData) -> tuple[FolderData, int]:
-    """Drop empty rule groups during legacy snapshot recovery so unused actions do not block restore."""
+def _strip_empty_rule_groups(
+    folder_data: FolderData, existing_rules: set[str]
+) -> tuple[FolderData, int]:
+    """Drop unused rule groups during legacy snapshot recovery; fail closed on malformed rules."""
     raw_groups = folder_data.get("rule_groups")
     if not isinstance(raw_groups, list):
         return folder_data, 0
@@ -294,12 +296,23 @@ def _strip_empty_rule_groups(folder_data: FolderData) -> tuple[FolderData, int]:
     for rg in raw_groups:
         if isinstance(rg, dict):
             rules = rg.get("rules")
-            if rules is None or (
-                isinstance(rules, list)
-                and not any(isinstance(r, dict) and r.get("PK") for r in rules)
-            ):
+            if rules is None:
                 dropped += 1
                 continue
+            if isinstance(rules, list) and all(isinstance(r, dict) for r in rules):
+                pushable = [
+                    pk
+                    for r in rules
+                    if isinstance((pk := r.get("PK")), str)
+                    and pk
+                    and pk not in existing_rules
+                    and is_valid_rule(pk)
+                ]
+                if not pushable:
+                    dropped += 1
+                    continue
+            else:
+                raise ValueError("Malformed rule entry in recovery snapshot")
         kept.append(rg)
     if dropped == 0:
         return folder_data, 0
@@ -318,14 +331,16 @@ def _restore_one_folder(
         sanitize_for_log(name),
         sanitize_for_log(ctx.profile_id),
     )
-    sanitized_folder, dropped = _strip_empty_rule_groups(folder_data)
-    if dropped:
-        log.warning(
-            "Recovery dropped %d empty rule group(s) from snapshot for folder %s",
-            dropped,
-            sanitize_for_log(name),
-        )
     try:
+        sanitized_folder, dropped = _strip_empty_rule_groups(
+            folder_data, ctx.existing_rules
+        )
+        if dropped:
+            log.warning(
+                "Recovery dropped %d empty/unused rule group(s) from snapshot for folder %s",
+                dropped,
+                sanitize_for_log(name),
+            )
         restored = bool(process_folder(ctx, sanitized_folder))
     except (OSError, RuntimeError, TypeError, ValueError, KeyError):
         log.exception(
