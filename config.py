@@ -33,7 +33,6 @@ def _clean_env_kv(value: str | None, key: str) -> str | None:
     if "=" in v:
         k, val = v.split("=", 1)
         if k.strip() == key:
-            # String splitting is used here as it's significantly faster than regex for basic KV parsing
             # Emulate regex behavior: only return if value is not empty (.+ match)
             val_stripped = val.strip()
             if val_stripped:
