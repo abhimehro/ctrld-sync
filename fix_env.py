@@ -78,36 +78,44 @@ def _parse_env_content(content):
     return parsed
 
 
+def _looks_like_profile(val: str) -> bool:
+    return (
+        bool(val)
+        and "api." not in val
+        and (
+            "," in val
+            or "controld.com/dashboard/profiles/" in val
+            or len(val) < 20
+        )
+    )
+
+
+def _looks_like_token(val: str) -> bool:
+    return bool(val) and (
+        "api." in val
+        or (
+            len(val) > 40
+            and "," not in val
+            and "controld.com/dashboard/profiles/" not in val
+        )
+    )
+
+
 def _resolve_assignments(parsed):
     token_val = parsed.get("TOKEN", "")
     profile_val = parsed.get("PROFILE", "")
 
-    real_token = ""
-    real_profiles = ""
+    token_is_token = _looks_like_token(token_val)
+    profile_is_token = _looks_like_token(profile_val)
+    token_is_profile = _looks_like_profile(token_val)
+    profile_is_profile = _looks_like_profile(profile_val)
 
-    # Heuristic: Token usually starts with 'api.' or is long/alphanumeric
-    # Profiles are usually comma-separated lists of ~12 chars
-    if "api." in profile_val or len(profile_val) > 40:
-        real_token = profile_val
-    elif "api." in token_val or len(token_val) > 40:
-        real_token = token_val
-
-    if "," in token_val or (
-        len(token_val) < 20 and len(token_val) > 0 and "api." not in token_val
+    # Only swap when values appear genuinely inverted; never duplicate one value into both keys.
+    if (profile_is_token and not token_is_token) or (
+        token_is_profile and not profile_is_profile
     ):
-        real_profiles = token_val
-    elif "," in profile_val or (
-        len(profile_val) < 20 and len(profile_val) > 0 and "api." not in profile_val
-    ):
-        real_profiles = profile_val
-
-    # If we couldn't resolve clearly, fall back to what was there but cleaned
-    if not real_token:
-        real_token = token_val
-    if not real_profiles:
-        real_profiles = profile_val
-
-    return real_token, real_profiles
+        return profile_val, token_val
+    return token_val, profile_val
 
 
 def _write_env_securely(new_content):
@@ -181,8 +189,9 @@ def _describe_dry_run_changes(
                 val_no_comment, had_comment = _strip_inline_comment(val)
                 if had_comment:
                     inline_comment_count += 1
+                    leading = val[: len(val) - len(val.lstrip())]
                     nl = "\n" if ln.endswith(("\n", "\r")) else ""
-                    kept_no_comment_lines.append(f"{key}={val_no_comment}{nl}")
+                    kept_no_comment_lines.append(f"{key}={leading}{val_no_comment}{nl}")
                 else:
                     kept_no_comment_lines.append(
                         ln.replace("\r\n", "\n").replace("\r", "\n")

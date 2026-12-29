@@ -120,8 +120,10 @@ def test_fix_env_preserves_trailing_profiles_after_quoted_url(tmp_path, monkeypa
 
     assert fix_env.fix_env(dry_run=False) is True
     repaired = env_file.read_text(encoding="utf-8")
-    assert "abc123" in repaired
-    assert ",def456" in repaired
+    assert 'TOKEN="api.1234567890abcdef"\n' in repaired
+    profile_line = next(ln for ln in repaired.splitlines() if ln.startswith("PROFILE="))
+    assert "abc123" in profile_line
+    assert ",def456" in profile_line
 
 
 def test_fix_env_preserves_hash_prefixed_token_literal_and_strips_inline_comment(
@@ -173,6 +175,28 @@ def test_fix_env_preserves_leading_hash_and_strips_trailing_inline_comment(
     assert 'TOKEN="#example_1234567890abcdef"' in repaired
     assert "# note" not in repaired
 
+    # Short non-'api.' token with trailing inline comment must not overwrite valid PROFILE.
+    env_file.write_text(
+        "TOKEN=#example123 # primary credential\nPROFILE=12345abc\n",
+        encoding="utf-8",
+    )
+    os.chmod(env_file, 0o600)
+    assert fix_env.fix_env(dry_run=False) is True
+    short_repaired = env_file.read_text(encoding="utf-8")
+    assert 'TOKEN="#example123"' in short_repaired
+    assert 'PROFILE="12345abc"' in short_repaired
+
+    # Genuinely swapped credentials still swap cleanly.
+    env_file.write_text(
+        "TOKEN=12345abc\nPROFILE=api.1234567890abcdef\n",
+        encoding="utf-8",
+    )
+    os.chmod(env_file, 0o600)
+    assert fix_env.fix_env(dry_run=False) is True
+    swapped_repaired = env_file.read_text(encoding="utf-8")
+    assert 'TOKEN="api.1234567890abcdef"' in swapped_repaired
+    assert 'PROFILE="12345abc"' in swapped_repaired
+
 
 def test_fix_env_dry_run_and_error_edge_cases(tmp_path, monkeypatch, capsys):
     """Cover formatting preview alongside comments, invalid UTF-8, and missing-file hint."""
@@ -190,6 +214,18 @@ def test_fix_env_dry_run_and_error_edge_cases(tmp_path, monkeypatch, capsys):
     assert "comment line" in out
     assert "standardize quotes and formatting" in out
     assert env_file.read_text(encoding="utf-8") == content_with_comment_and_spaces
+
+    # Leading spaces after '=' alongside an inline comment must report both.
+    content_with_eq_spaces_and_inline = (
+        'TOKEN="api.1234567890abcdef"\nPROFILE=   "12345abc" # primary\n'
+    )
+    env_file.write_text(content_with_eq_spaces_and_inline, encoding="utf-8")
+    os.chmod(env_file, 0o600)
+    assert fix_env.fix_env(dry_run=True) is True
+    inline_out = capsys.readouterr().out
+    assert "inline comment" in inline_out
+    assert "standardize quotes and formatting" in inline_out
+    assert env_file.read_text(encoding="utf-8") == content_with_eq_spaces_and_inline
 
     # Invalid UTF-8 bytes must fail cleanly without rewriting .env.
     env_file.write_bytes(b"\xff\xfe")
