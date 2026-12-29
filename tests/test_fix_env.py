@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import pytest
 
@@ -104,7 +105,9 @@ def test_escape_val():
     assert fix_env.escape_val('val\\"ue') == 'val\\\\\\"ue'
 
 
-def test_fix_env_preserves_trailing_profiles_after_quoted_url(tmp_path, monkeypatch):
+def test_fix_env_preserves_trailing_profiles_after_quoted_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Never drop trailing comma-separated profiles after a quoted value."""
     monkeypatch.chdir(tmp_path)
     env_file = tmp_path / ".env"
@@ -127,8 +130,8 @@ def test_fix_env_preserves_trailing_profiles_after_quoted_url(tmp_path, monkeypa
 
 
 def test_fix_env_preserves_hash_prefixed_token_literal_and_strips_inline_comment(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """TOKEN=#example stays literal while whitespace-preceded inline comments strip."""
     # Parser directly preserves short literal '#example' (pre-existing swap
     # heuristic treats <20-char non-'api.' TOKEN values as PROFILEs).
@@ -152,8 +155,8 @@ def test_fix_env_preserves_hash_prefixed_token_literal_and_strips_inline_comment
 
 
 def test_fix_env_preserves_leading_hash_and_strips_trailing_inline_comment(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Leading '#' stays literal while a later whitespace-preceded ' # note' strips."""
     assert fix_env._parse_env_content(
         "TOKEN=#example_1234567890abcdef # note\nPROFILE=12345abc\n"
@@ -198,7 +201,11 @@ def test_fix_env_preserves_leading_hash_and_strips_trailing_inline_comment(
     assert 'PROFILE="12345abc"' in swapped_repaired
 
 
-def test_fix_env_dry_run_and_error_edge_cases(tmp_path, monkeypatch, capsys):
+def test_fix_env_dry_run_and_error_edge_cases(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """Cover formatting preview alongside comments, invalid UTF-8, and missing-file hint."""
     monkeypatch.chdir(tmp_path)
     env_file = tmp_path / ".env"
@@ -240,3 +247,61 @@ def test_fix_env_dry_run_and_error_edge_cases(tmp_path, monkeypatch, capsys):
     missing_err = capsys.readouterr().err
     assert "0600" in missing_err
     assert "main.py" not in missing_err
+
+
+def test_fix_env_preserves_ambiguous_space_hash_line_and_warns(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Ambiguous KEY= #value lines must stay unchanged with a stderr warning."""
+    monkeypatch.chdir(tmp_path)
+    env_file = tmp_path / ".env"
+
+    # Case A: ambiguous TOKEN line with space before '#'.
+    dummy_token = "dummy_1234567890abcdef"
+    case_a = f"TOKEN= #{dummy_token}\nPROFILE=12345abc\n"
+    assert fix_env._parse_env_content(case_a)["TOKEN"] != ""
+
+    env_file.write_text(case_a, encoding="utf-8")
+    os.chmod(env_file, 0o600)
+    assert fix_env.fix_env(dry_run=True) is True
+    err_dry = capsys.readouterr().err
+    assert "TOKEN" in err_dry
+    assert dummy_token not in err_dry
+    assert env_file.read_text(encoding="utf-8") == case_a
+
+    assert fix_env.fix_env(dry_run=False) is True
+    err_apply = capsys.readouterr().err
+    assert "TOKEN" in err_apply
+    assert dummy_token not in err_apply
+    repaired_a = env_file.read_text(encoding="utf-8")
+    assert f"TOKEN= #{dummy_token}\n" in repaired_a
+    assert 'TOKEN=""' not in repaired_a
+    assert 'PROFILE="12345abc"\n' in repaired_a
+    if os.name != "nt":
+        assert (os.stat(env_file).st_mode & 0o777) == 0o600
+
+    # Case B: ambiguous PROFILE line must not swap with or erase TOKEN.
+    dummy_profile = "dummy_profile_note"
+    case_b = f"TOKEN=api.1234567890abcdef\nPROFILE= #{dummy_profile}\n"
+    env_file.write_text(case_b, encoding="utf-8")
+    os.chmod(env_file, 0o600)
+    assert fix_env.fix_env(dry_run=False) is True
+    err_b = capsys.readouterr().err
+    assert "PROFILE" in err_b
+    assert dummy_profile not in err_b
+    repaired_b = env_file.read_text(encoding="utf-8")
+    assert 'TOKEN="api.1234567890abcdef"\n' in repaired_b
+    assert f"PROFILE= #{dummy_profile}\n" in repaired_b
+
+    # Case C: already-normalized file except ambiguous line must not claim reformat.
+    case_c = f'TOKEN= #{dummy_token}\nPROFILE="12345abc"\n'
+    env_file.write_text(case_c, encoding="utf-8")
+    os.chmod(env_file, 0o600)
+    assert fix_env.fix_env(dry_run=True) is True
+    captured_c = capsys.readouterr()
+    assert "TOKEN" in captured_c.err
+    assert dummy_token not in captured_c.err
+    assert "standardize quotes and formatting" not in captured_c.out
+    assert "already normalized" in captured_c.out

@@ -1,3 +1,5 @@
+"""Normalize and secure a local .env file for ctrld-sync."""
+
 import argparse
 import contextlib
 import os
@@ -5,8 +7,38 @@ import re
 import stat
 import sys
 import tempfile
+from dataclasses import dataclass, field
 
 __all__ = ["fix_env", "clean_val", "escape_val", "main"]
+
+
+@dataclass(frozen=True, slots=True)
+class _StrippedValue:
+    value: str
+    had_comment: bool
+    ambiguous: bool = False
+
+
+@dataclass(slots=True)
+class _EnvLineStats:
+    extra_assignments: int = 0
+    comment_lines: int = 0
+    blank_lines: int = 0
+    non_assignments: int = 0
+    inline_comments: int = 0
+    kept_lines: list[str] = field(default_factory=list)
+    kept_no_comment_lines: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class _DryRunSnapshot:
+    content: str
+    new_content: str
+    parsed: dict[str, str]
+    real_token: str
+    real_profiles: str
+    mode: int | None
+    ambiguous_keys: frozenset[str] = frozenset()
 
 
 # Helper to clean quotes (curly or straight)
@@ -26,56 +58,108 @@ def escape_val(val):
     return val.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def _strip_inline_comment(raw_val: str) -> tuple[str, bool]:
-    """Strip only a dotenv-style inline comment, preserving literals and trailing entries."""
+def _find_closing_quote(val: str) -> int | None:
+    """Return index of the matching closing quote, or None if unclosed."""
+    closing = "\u201d" if val[0] == "\u201c" else val[0]
+    escaped = False
+    for index in range(1, len(val)):
+        char = val[index]
+        if escaped:
+            escaped = False
+        elif char == "\\" and val[0] == '"':
+            escaped = True
+        elif char == closing:
+            return index
+    return None
+
+
+def _strip_quoted_inline_comment(val: str) -> _StrippedValue:
+    """Strip inline comments after a closing quote while keeping trailing entries."""
+    close_index = _find_closing_quote(val)
+    if close_index is None:
+        return _StrippedValue(val, False)
+    tail = val[close_index + 1 :]
+    if not tail:
+        return _StrippedValue(val, False)
+    if tail.lstrip().startswith("#"):
+        return _StrippedValue(val[: close_index + 1], True)
+    tail_parts = re.split(r"\s+#", tail, maxsplit=1)
+    if len(tail_parts) == 2:
+        return _StrippedValue(val[: close_index + 1] + tail_parts[0], True)
+    return _StrippedValue(val, False)
+
+
+def _inspect_inline_comment(raw_val: str) -> _StrippedValue:
+    """Inspect a raw dotenv value for comments or ambiguous space-hash syntax."""
     leading_ws = len(raw_val) - len(raw_val.lstrip())
     val = raw_val.strip()
     if not val:
-        return "", False
+        return _StrippedValue("", False)
     if val[0] in {'"', "'", "\u201c"}:
-        closing = "\u201d" if val[0] == "\u201c" else val[0]
-        escaped = False
-        for idx in range(1, len(val)):
-            ch = val[idx]
-            if escaped:
-                escaped = False
-                continue
-            if ch == "\\" and val[0] == '"':
-                escaped = True
-                continue
-            if ch == closing:
-                tail = val[idx + 1 :]
-                if not tail:
-                    return val, False
-                if tail.lstrip().startswith("#"):
-                    return val[: idx + 1], True
-                # Preserve non-comment trailing content (e.g. "url",def456);
-                # strip only a whitespace-preceded inline comment after it.
-                tail_parts = re.split(r"\s+#", tail, maxsplit=1)
-                if len(tail_parts) == 2:
-                    return val[: idx + 1] + tail_parts[0], True
-                return val, False
-        return val, False
+        return _strip_quoted_inline_comment(val)
     if val.startswith("#") and leading_ws > 0:
-        # python-dotenv requires whitespace between '=' and '#' for a comment.
-        return "", True
+        # Preserve ambiguous KEY= #value instead of silently erasing it.
+        return _StrippedValue(val, had_comment=False, ambiguous=True)
     parts = re.split(r"\s+#", val, maxsplit=1)
     if len(parts) == 2:
-        return parts[0].strip(), True
-    return val, False
+        return _StrippedValue(parts[0].strip(), True)
+    return _StrippedValue(val, False)
 
 
-def _parse_env_content(content):
-    parsed = {}
+def _strip_inline_comment(raw_val: str) -> tuple[str, bool]:
+    """Strip only a dotenv-style inline comment, preserving literals and trailing entries."""
+    result = _inspect_inline_comment(raw_val)
+    return result.value, result.had_comment
+
+
+def _parse_env_details(content: str) -> tuple[dict[str, str], dict[str, str]]:
+    """Parse key/value pairs and track raw lines with ambiguous space-hash values."""
+    parsed: dict[str, str] = {}
+    ambiguous_lines: dict[str, str] = {}
     for line in content.splitlines():
         stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
+        if not stripped or stripped.startswith("#") or "=" not in line:
             continue
-        if "=" in line:
-            key, val = line.split("=", 1)
-            val_no_comment, _ = _strip_inline_comment(val)
-            parsed[key.strip()] = clean_val(val_no_comment)
+        key_raw, raw_val = line.split("=", 1)
+        key = key_raw.strip()
+        inspected = _inspect_inline_comment(raw_val)
+        parsed[key] = clean_val(inspected.value)
+        if key in {"TOKEN", "PROFILE"} and inspected.ambiguous:
+            ambiguous_lines[key] = line.rstrip("\r\n")
+        elif key in {"TOKEN", "PROFILE"}:
+            ambiguous_lines.pop(key, None)
+    return parsed, ambiguous_lines
+
+
+def _parse_env_content(content: str) -> dict[str, str]:
+    parsed, _ = _parse_env_details(content)
     return parsed
+
+
+def _build_env_content(
+    parsed: dict[str, str], ambiguous_lines: dict[str, str]
+) -> tuple[str, str, str]:
+    """Build normalized .env text while preserving ambiguous TOKEN/PROFILE lines."""
+    if ambiguous_lines:
+        real_token = parsed.get("TOKEN", "")
+        real_profiles = parsed.get("PROFILE", "")
+    else:
+        real_token, real_profiles = _resolve_assignments(parsed)
+    token_line = ambiguous_lines.get("TOKEN", f'TOKEN="{escape_val(real_token)}"')
+    profile_line = ambiguous_lines.get(
+        "PROFILE", f'PROFILE="{escape_val(real_profiles)}"'
+    )
+    return f"{token_line}\n{profile_line}\n", real_token, real_profiles
+
+
+def _warn_ambiguous_lines(ambiguous_lines: dict[str, str]) -> None:
+    """Warn on stderr about preserved ambiguous lines without exposing values."""
+    for key in sorted(ambiguous_lines):
+        print(
+            f"Warning: {key} starts with whitespace followed by '#'; "
+            "leaving line unchanged to avoid losing data.",
+            file=sys.stderr,
+        )
 
 
 def _looks_like_profile(val: str) -> bool:
@@ -151,177 +235,181 @@ def _write_env_securely(new_content):
         return False
 
 
-def _describe_dry_run_changes(
-    content: str,
-    new_content: str,
-    parsed: dict[str, str],
-    real_token: str,
-    real_profiles: str,
-    mode: int | None,
-) -> list[str]:
+def _record_assignment_line(line: str, stats: _EnvLineStats) -> None:
+    """Record a single assignment line for dry-run diff reporting."""
+    key, raw_val = line.split("=", 1)
+    if key.strip() not in {"TOKEN", "PROFILE"}:
+        stats.extra_assignments += 1
+        return
+    stats.kept_lines.append(line)
+    inspected = _inspect_inline_comment(raw_val)
+    if not inspected.had_comment:
+        stats.kept_no_comment_lines.append(
+            line.replace("\r\n", "\n").replace("\r", "\n")
+        )
+        return
+    stats.inline_comments += 1
+    leading = raw_val[: len(raw_val) - len(raw_val.lstrip())]
+    newline = "\n" if line.endswith(("\n", "\r")) else ""
+    stats.kept_no_comment_lines.append(f"{key}={leading}{inspected.value}{newline}")
+
+
+def _record_env_line(line: str, stats: _EnvLineStats) -> None:
+    """Classify one `.env` line into dry-run statistics."""
+    stripped = line.strip()
+    if not stripped:
+        stats.blank_lines += 1
+    elif stripped.startswith("#"):
+        stats.comment_lines += 1
+    elif "=" not in line:
+        stats.non_assignments += 1
+    else:
+        _record_assignment_line(line, stats)
+
+
+def _scan_env_lines(content: str) -> _EnvLineStats:
+    """Classify every line in `.env` for dry-run change reporting."""
+    stats = _EnvLineStats()
+    for line in content.splitlines(keepends=True):
+        _record_env_line(line, stats)
+    return stats
+
+
+def _format_removal_changes(stats: _EnvLineStats) -> list[str]:
+    """Convert non-zero line classification counts into dry-run messages."""
+    templates = (
+        (
+            stats.extra_assignments,
+            "remove {} non-TOKEN/PROFILE assignment line(s) "
+            "(only TOKEN and PROFILE are kept)",
+        ),
+        (stats.comment_lines, "remove {} comment line(s)"),
+        (stats.inline_comments, "strip {} inline comment(s) from TOKEN/PROFILE"),
+        (stats.non_assignments, "remove {} non-assignment line(s)"),
+        (stats.blank_lines, "remove {} blank line(s)"),
+    )
+    return [template.format(count) for count, template in templates if count]
+
+
+def _describe_dry_run_changes(snapshot: _DryRunSnapshot) -> list[str]:
     """Summarize pending .env changes without exposing secret values."""
     changes: list[str] = []
-    if real_token != parsed.get("TOKEN", "") or real_profiles != parsed.get(
-        "PROFILE", ""
+    if not snapshot.ambiguous_keys and (
+        snapshot.real_token != snapshot.parsed.get("TOKEN", "")
+        or snapshot.real_profiles != snapshot.parsed.get("PROFILE", "")
     ):
         changes.append("swap/correct TOKEN and PROFILE assignments")
 
-    raw_lines = content.splitlines(keepends=True)
-    extra_assignment_count = 0
-    comment_line_count = 0
-    blank_line_count = 0
-    non_assignment_count = 0
-    inline_comment_count = 0
-    kept_lines: list[str] = []
-    kept_no_comment_lines: list[str] = []
-    for ln in raw_lines:
-        stripped = ln.strip()
-        if not stripped:
-            blank_line_count += 1
-        elif stripped.startswith("#"):
-            comment_line_count += 1
-        elif "=" not in ln:
-            non_assignment_count += 1
-        else:
-            key, val = ln.split("=", 1)
-            key_name = key.strip()
-            if key_name in {"TOKEN", "PROFILE"}:
-                val_no_comment, had_comment = _strip_inline_comment(val)
-                if had_comment:
-                    inline_comment_count += 1
-                    leading = val[: len(val) - len(val.lstrip())]
-                    nl = "\n" if ln.endswith(("\n", "\r")) else ""
-                    kept_no_comment_lines.append(f"{key}={leading}{val_no_comment}{nl}")
-                else:
-                    kept_no_comment_lines.append(
-                        ln.replace("\r\n", "\n").replace("\r", "\n")
-                    )
-                kept_lines.append(ln)
-            else:
-                extra_assignment_count += 1
-
-    if extra_assignment_count:
-        changes.append(
-            f"remove {extra_assignment_count} non-TOKEN/PROFILE assignment line(s) (only TOKEN and PROFILE are kept)"
-        )
-    if comment_line_count:
-        changes.append(f"remove {comment_line_count} comment line(s)")
-    if inline_comment_count:
-        changes.append(
-            f"strip {inline_comment_count} inline comment(s) from TOKEN/PROFILE"
-        )
-    if non_assignment_count:
-        changes.append(f"remove {non_assignment_count} non-assignment line(s)")
-    if blank_line_count:
-        changes.append(f"remove {blank_line_count} blank line(s)")
-
-    kept_text = "".join(kept_lines)
-    if "\r" in kept_text:
+    stats = _scan_env_lines(snapshot.content)
+    removal_changes = _format_removal_changes(stats)
+    changes.extend(removal_changes)
+    has_crlf = "\r" in "".join(stats.kept_lines)
+    if has_crlf:
         changes.append("normalize line endings to LF")
-    kept_lf = "".join(kept_no_comment_lines)
-    has_other_removal = bool(
-        extra_assignment_count
-        or comment_line_count
-        or inline_comment_count
-        or non_assignment_count
-        or blank_line_count
-        or "\r" in kept_text
-    )
-    if kept_lf != new_content or (new_content != content and not has_other_removal):
+    has_other_removal = bool(removal_changes) or has_crlf
+    kept_lf = "".join(stats.kept_no_comment_lines)
+    if kept_lf != snapshot.new_content or (
+        snapshot.new_content != snapshot.content and not has_other_removal
+    ):
         changes.append("standardize quotes and formatting")
-
-    if mode is not None and mode != 0o600:
+    if snapshot.mode is not None and snapshot.mode != 0o600:
         changes.append("set permissions to 600")
     return changes
+
+
+def _print_env_error(message: str, hint: str) -> None:
+    """Print an error message and remediation hint to stderr."""
+    print(message, file=sys.stderr)
+    print(f"Hint: {hint}", file=sys.stderr)
+
+
+def _read_env_file() -> tuple[str, int | None] | None:
+    """Read `.env` safely without following symlinks, returning content and file mode."""
+    if os.path.islink(".env"):
+        _print_env_error(
+            "Security Warning: .env is a symlink. Skipping to avoid damaging target file.",
+            "Remove the symlink and create a regular .env file "
+            "with TOKEN and PROFILE before re-running.",
+        )
+        return None
+    try:
+        with open(".env", encoding="utf-8", newline="") as env_file:
+            mode = (
+                None
+                if os.name == "nt"
+                else stat.S_IMODE(os.fstat(env_file.fileno()).st_mode)
+            )
+            return env_file.read(), mode
+    except FileNotFoundError:
+        _print_env_error(
+            "Error: No .env file found in the current directory.",
+            "Create .env with owner-only permissions (0600 on Unix, private ACL on Windows) "
+            'before adding TOKEN="..." and PROFILE="..." values, then re-run.',
+        )
+    except UnicodeDecodeError as err:
+        _print_env_error(
+            f"Error reading .env: file is not valid UTF-8 ({err}).",
+            "Resave .env with UTF-8 encoding and re-run.",
+        )
+    except OSError as err:
+        _print_env_error(
+            f"Error reading .env: {err}",
+            "Verify .env is a readable regular file owned by your user.",
+        )
+    return None
+
+
+def _report_dry_run(changes: list[str]) -> None:
+    """Print the dry-run summary for pending `.env` changes."""
+    if changes:
+        print(f"Dry run: would update .env ({', '.join(changes)}).")
+    elif os.name == "nt":
+        print(
+            "Dry run: .env is already normalized. "
+            "Please verify .env is only readable by your user."
+        )
+    else:
+        print("Dry run: .env is already normalized with 600 permissions.")
 
 
 def fix_env(dry_run: bool = False) -> bool:
     """Read `.env`, correct swapped TOKEN/PROFILE assignments, and rewrite securely.
 
-    Uses heuristics to detect if TOKEN and PROFILE values have been swapped
-    (e.g., the API key ends up in PROFILE and the profile ID in TOKEN).
-    Writes the corrected values back using an atomic O_EXCL temp-file replace
-    with 0o600 permissions to prevent symlink attacks and privilege escalation.
-
+    Uses heuristics to detect if TOKEN and PROFILE values have been swapped.
+    Ambiguous `KEY= #value` lines are preserved verbatim with a stderr warning.
     When ``dry_run`` is True, reports pending changes without modifying `.env`.
     Returns True when `.env` was fixed or inspected cleanly, False on error.
     """
-    # Security: Don't follow symlinks when fixing .env
-    # This prevents attacks where .env is symlinked to a system file
-    if os.path.islink(".env"):
-        print(
-            "Security Warning: .env is a symlink. Skipping to avoid damaging target file.",
-            file=sys.stderr,
-        )
-        print(
-            "Hint: Remove the symlink and create a regular .env file with TOKEN and PROFILE before re-running.",
-            file=sys.stderr,
-        )
+    loaded = _read_env_file()
+    if loaded is None:
         return False
-
-    try:
-        with open(".env", encoding="utf-8", newline="") as f:
-            content = f.read()
-            mode: int | None = (
-                None if os.name == "nt" else stat.S_IMODE(os.fstat(f.fileno()).st_mode)
-            )
-    except FileNotFoundError:
-        print("Error: No .env file found in the current directory.", file=sys.stderr)
-        print(
-            'Hint: Create .env with owner-only permissions (0600 on Unix, private ACL on Windows) before adding TOKEN="..." and PROFILE="..." values, then re-run.',
-            file=sys.stderr,
-        )
-        return False
-    except UnicodeDecodeError as e:
-        print(f"Error reading .env: file is not valid UTF-8 ({e}).", file=sys.stderr)
-        print(
-            "Hint: Resave .env with UTF-8 encoding and re-run.",
-            file=sys.stderr,
-        )
-        return False
-    except OSError as e:
-        print(f"Error reading .env: {e}", file=sys.stderr)
-        print(
-            "Hint: Verify .env is a readable regular file owned by your user.",
-            file=sys.stderr,
-        )
-        return False
-
-    parsed = _parse_env_content(content)
-    real_token, real_profiles = _resolve_assignments(parsed)
-
-    # Write back with standard quotes
-    new_content = (
-        f'TOKEN="{escape_val(real_token)}"\nPROFILE="{escape_val(real_profiles)}"\n'
-    )
-
+    content, mode = loaded
+    parsed, ambiguous_lines = _parse_env_details(content)
+    _warn_ambiguous_lines(ambiguous_lines)
+    new_content, real_token, real_profiles = _build_env_content(parsed, ambiguous_lines)
     if dry_run:
-        changes = _describe_dry_run_changes(
-            content, new_content, parsed, real_token, real_profiles, mode
+        snapshot = _DryRunSnapshot(
+            content,
+            new_content,
+            parsed,
+            real_token,
+            real_profiles,
+            mode,
+            frozenset(ambiguous_lines),
         )
-        if changes:
-            print(f"Dry run: would update .env ({', '.join(changes)}).")
-        elif os.name == "nt":
-            print(
-                "Dry run: .env is already normalized. Please verify .env is only readable by your user."
-            )
-        else:
-            print("Dry run: .env is already normalized with 600 permissions.")
+        _report_dry_run(_describe_dry_run_changes(snapshot))
         return True
-
-    if _write_env_securely(new_content):
+    if not _write_env_securely(new_content):
+        return False
+    print("Fixed .env file: standardized quotes and corrected variable assignments.")
+    if os.name == "nt":
         print(
-            "Fixed .env file: standardized quotes and corrected variable assignments."
+            "Security: Please verify .env is only readable by your user "
+            "(Windows ACLs are not managed here)."
         )
-        if os.name == "nt":
-            print(
-                "Security: Please verify .env is only readable by your user (Windows ACLs are not managed here)."
-            )
-        else:
-            print("Security: .env permissions set to 600 (read/write only by owner).")
-        return True
-
-    return False
+    else:
+        print("Security: .env permissions set to 600 (read/write only by owner).")
+    return True
 
 
 def main(argv: list[str] | None = None) -> int:
