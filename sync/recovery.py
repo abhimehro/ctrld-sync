@@ -284,6 +284,28 @@ def _pending_deleted_names(
     return pending
 
 
+def _strip_empty_rule_groups(folder_data: FolderData) -> tuple[FolderData, int]:
+    """Drop empty rule groups during legacy snapshot recovery so unused actions do not block restore."""
+    raw_groups = folder_data.get("rule_groups")
+    if not isinstance(raw_groups, list):
+        return folder_data, 0
+    kept: list[Any] = []
+    dropped = 0
+    for rg in raw_groups:
+        if isinstance(rg, dict):
+            rules = rg.get("rules")
+            if rules is None or (
+                isinstance(rules, list)
+                and not any(isinstance(r, dict) and r.get("PK") for r in rules)
+            ):
+                dropped += 1
+                continue
+        kept.append(rg)
+    if dropped == 0:
+        return folder_data, 0
+    return {**folder_data, "rule_groups": kept}, dropped
+
+
 def _restore_one_folder(
     process_folder: Callable[..., bool],
     ctx: SyncContext,
@@ -296,8 +318,15 @@ def _restore_one_folder(
         sanitize_for_log(name),
         sanitize_for_log(ctx.profile_id),
     )
+    sanitized_folder, dropped = _strip_empty_rule_groups(folder_data)
+    if dropped:
+        log.warning(
+            "Recovery dropped %d empty rule group(s) from snapshot for folder %s",
+            dropped,
+            sanitize_for_log(name),
+        )
     try:
-        restored = bool(process_folder(ctx, folder_data))
+        restored = bool(process_folder(ctx, sanitized_folder))
     except (OSError, RuntimeError, TypeError, ValueError, KeyError):
         log.exception(
             "Recovery raised for folder %s",

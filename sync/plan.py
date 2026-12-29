@@ -13,7 +13,7 @@ import sync
 from display import Colors
 from gh_client import fetch_folder_data
 from models import FolderData, PlanEntry, RuleAction
-from validation import sanitize_for_log
+from validation import parse_binary_action_value, sanitize_for_log
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,16 +52,10 @@ def _parse_binary_action_field(
     """Parse a documented binary action field (0 or 1), accepting numeric strings."""
     if field not in raw_action:
         return default
-    value = raw_action[field]
-    if isinstance(value, bool):
+    parsed = parse_binary_action_value(raw_action[field])
+    if parsed is None:
         raise ValueError(f"Invalid action.{field}: expected 0 or 1")
-    if isinstance(value, int) and value in (0, 1):
-        return value
-    if isinstance(value, str):
-        stripped = value.strip()
-        if stripped in ("0", "1"):
-            return int(stripped)
-    raise ValueError(f"Invalid action.{field}: expected 0 or 1")
+    return parsed
 
 
 def _extract_rule_action(raw_action: Any = _MISSING) -> RuleAction:
@@ -134,6 +128,9 @@ def _fetch_all_folder_data(folder_urls: Sequence[str]) -> list[FolderData] | Non
             try:
                 result = future.result()
                 if result:
+                    # Validate action semantics per URL so one bad source cannot
+                    # abort planning for valid sibling folders.
+                    describe_apply_intents([result])
                     folder_data_list.append(result)
             except (httpx.HTTPError, KeyError, ValueError) as e:
                 sync.log.error(

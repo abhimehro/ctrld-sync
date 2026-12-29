@@ -615,3 +615,64 @@ def test_listing_failure_does_not_mass_recreate(monkeypatch, tmp_path: Path):
     )
     assert (recovered, attempted) == (0, -1)
     assert calls == []
+
+
+def test_recover_legacy_snapshot_discards_empty_rule_group_with_invalid_action(
+    monkeypatch,
+):
+    """Legacy snapshots with empty rule_groups containing do=9 must still restore."""
+    mixed_legacy: FolderData = {
+        "group": {"group": "MixedLegacy", "action": {"do": 0, "status": 1}},
+        "rule_groups": [
+            {"action": {"do": 9, "status": 1}, "rules": []},
+            {"action": {"do": 1, "status": 1}, "rules": [{"PK": "ok.example"}]},
+        ],
+    }
+    empty_only_legacy: FolderData = {
+        "group": {"group": "EmptyOnly", "action": {"do": 0, "status": 1}},
+        "rule_groups": [
+            {"action": {"do": 9, "status": 1}, "rules": []},
+        ],
+    }
+    snapshot = build_snapshot(
+        "prof",
+        [mixed_legacy, empty_only_legacy],
+        [("MixedLegacy", "old-1"), ("EmptyOnly", "old-2")],
+    )
+
+    created: list[tuple[str, RuleAction]] = []
+    pushes: list[tuple[str, RuleAction, list[str]]] = []
+
+    def fake_create(_ctx, name, action):
+        created.append((name, action))
+        return f"id-{name}"
+
+    def fake_push(_ctx, name, _folder_id, action, hostnames):
+        pushes.append((name, action, list(hostnames)))
+        return True
+
+    monkeypatch.setattr(sync, "create_folder", fake_create)
+    monkeypatch.setattr(sync, "push_rules", fake_push)
+
+    ctx = SyncContext(profile_id="prof", client=MagicMock(), existing_rules=set())
+    recovered, attempted = recover_missing_folders(
+        ctx,
+        snapshot,
+        RecoveryCallbacks(
+            process_folder=sync.process_single_folder,
+            list_folders=lambda *_args: {},
+        ),
+    )
+
+    assert (recovered, attempted) == (2, 2)
+    assert created == [
+        ("MixedLegacy", RuleAction(do=0, status=1)),
+        ("EmptyOnly", RuleAction(do=0, status=1)),
+    ]
+    assert pushes == [
+        ("MixedLegacy", RuleAction(do=1, status=1), ["ok.example"]),
+    ]
+
+    # Fresh plans must stay strict and still reject invalid action values.
+    with pytest.raises(ValueError, match=r"Invalid action\.do"):
+        describe_apply_intents([empty_only_legacy])

@@ -6,6 +6,7 @@ import ipaddress
 import logging
 import re
 import socket
+from collections.abc import Mapping
 from functools import lru_cache
 from typing import Any, TypeGuard
 
@@ -517,8 +518,39 @@ def _validate_rules_block(
     return True
 
 
+def parse_binary_action_value(value: Any) -> int | None:
+    """Parse a documented binary action value (0 or 1), accepting numeric strings."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and value in (0, 1):
+        return value
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped in ("0", "1"):
+            return int(stripped)
+    return None
+
+
+def _validate_action_block(action: Any, url: str, field_path: str) -> bool:
+    """Validate an optional action mapping and restrict do/status to 0 or 1."""
+    if action is _MISSING:
+        return True
+    if not isinstance(action, Mapping):
+        log.error(
+            f"Invalid data from {sanitize_for_log(url)}: {field_path} must be an object."
+        )
+        return False
+    for key in ("do", "status"):
+        if key in action and parse_binary_action_value(action[key]) is None:
+            log.error(
+                f"Invalid data from {sanitize_for_log(url)}: {field_path}.{key} must be 0 or 1."
+            )
+            return False
+    return True
+
+
 def _validate_rule_groups(rule_groups: Any, url: str) -> bool:
-    """Validate the optional rule_groups list and each group's rules block."""
+    """Validate the optional rule_groups list and each group's action/rules."""
     if rule_groups is _MISSING:
         return True
     if not isinstance(rule_groups, list):
@@ -531,6 +563,10 @@ def _validate_rule_groups(rule_groups: Any, url: str) -> bool:
             log.error(
                 f"Invalid data from {sanitize_for_log(url)}: rule_groups[{i}] must be an object."
             )
+            return False
+        if not _validate_action_block(
+            rg.get("action", _MISSING), url, f"rule_groups[{i}].action"
+        ):
             return False
         rules_name = f"rule_groups[{i}].rules"
         if not _validate_rules_block(
@@ -545,13 +581,19 @@ def validate_folder_data(data: dict[str, Any], url: str) -> TypeGuard[FolderData
     Validates folder JSON data structure and content.
 
     Checks that the root object contains a 'group' object with a string
-    'group.group' folder name, validates the folder name, and validates the
+    'group.group' folder name, validates the folder name, validates optional
+    'group.action' and 'rule_groups[*].action' blocks, and validates the
     optional top-level 'rules' list and optional 'rule_groups[*].rules' lists.
     Logs specific validation errors.
     """
 
     folder_name = _extract_folder_name(data, url)
     if folder_name is _INVALID:
+        return False
+
+    if not _validate_action_block(
+        data["group"].get("action", _MISSING), url, "group.action"
+    ):
         return False
 
     if not _validate_rules_block(data.get("rules", _MISSING), url, "'rules'", "rules"):
@@ -572,6 +614,7 @@ __all__ = [
     "validate_folder_id",
     "is_valid_rule",
     "is_valid_folder_name",
+    "parse_binary_action_value",
     "validate_folder_data",
     "DEFAULT_ALLOWED_BLOCKLIST_DOMAINS",
     "MAX_RULE_LENGTH",
