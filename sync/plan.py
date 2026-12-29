@@ -43,17 +43,36 @@ def _hostnames_from_rules(rules: list | None) -> list[str]:
     return [pk for rule in rules if (pk := rule.get("PK"))]
 
 
-def _extract_rule_action(raw_action: Any) -> RuleAction:
-    """Extract a RuleAction from an optional action mapping, falling back to defaults."""
-    if not isinstance(raw_action, Mapping):
+_MISSING = object()
+
+
+def _parse_binary_action_field(
+    raw_action: Mapping[str, Any], field: str, default: int
+) -> int:
+    """Parse a documented binary action field (0 or 1), accepting numeric strings."""
+    if field not in raw_action:
+        return default
+    value = raw_action[field]
+    if isinstance(value, bool):
+        raise ValueError(f"Invalid action.{field}: expected 0 or 1")
+    if isinstance(value, int) and value in (0, 1):
+        return value
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped in ("0", "1"):
+            return int(stripped)
+    raise ValueError(f"Invalid action.{field}: expected 0 or 1")
+
+
+def _extract_rule_action(raw_action: Any = _MISSING) -> RuleAction:
+    """Extract a validated RuleAction, defaulting only omitted action/fields."""
+    if raw_action is _MISSING:
         return RuleAction(do=0, status=1)
-    do = raw_action.get("do")
-    status = raw_action.get("status")
+    if not isinstance(raw_action, Mapping):
+        raise ValueError("Invalid action payload: expected a mapping")
     return RuleAction(
-        do=do if isinstance(do, int) and not isinstance(do, bool) else 0,
-        status=status
-        if isinstance(status, int) and not isinstance(status, bool)
-        else 1,
+        do=_parse_binary_action_field(raw_action, "do", 0),
+        status=_parse_binary_action_field(raw_action, "status", 1),
     )
 
 
@@ -69,12 +88,12 @@ def describe_apply_intents(
     for folder_data in folder_data_list:
         grp = folder_data["group"]
         name = grp["group"].strip()
-        main_action = _extract_rule_action(grp.get("action"))
+        main_action = _extract_rule_action(grp.get("action", _MISSING))
 
         if "rule_groups" in folder_data:
             batches = tuple(
                 ApplyRuleBatch(
-                    action=_extract_rule_action(rule_group.get("action")),
+                    action=_extract_rule_action(rule_group.get("action", _MISSING)),
                     hostnames=_hostnames_from_rules(rule_group.get("rules", [])),
                 )
                 for rule_group in folder_data["rule_groups"]
