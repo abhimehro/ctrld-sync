@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import stat
 from concurrent.futures import Future
@@ -219,6 +220,34 @@ def test_recover_entry_points_guard_missing_snapshot(monkeypatch, tmp_path: Path
     )
     ctx = SyncContext(profile_id="prof", client=MagicMock(), existing_rules=set())
     assert sync.profile._recover_after_failed_apply(ctx, 0, 1) is False
+
+
+def test_recover_pending_skips_remote_list_when_no_snapshot(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(sync.recovery, "get_cache_dir", lambda: tmp_path)
+
+    def fail_list(*_args, **_kwargs):
+        raise AssertionError("folder list must not run without a recovery snapshot")
+
+    monkeypatch.setattr(sync, "verify_access_and_get_folders", fail_list)
+    monkeypatch.setattr(sync, "get_all_existing_rules", fail_list)
+
+    options = SyncProfileOptions(
+        token="tok",
+        profile_id="prof",
+        folder_urls=[],
+        dry_run=False,
+        no_delete=False,
+        plan_accumulator=None,
+    )
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+        assert (
+            sync.profile._recover_pending_for_profile(
+                options,
+                client=MagicMock(),
+                batch_executor=ex,
+            )
+            is True
+        )
 
 
 def test_apply_failure_after_delete_triggers_recovery(monkeypatch, tmp_path: Path):
