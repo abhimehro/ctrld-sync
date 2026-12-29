@@ -31,23 +31,18 @@ def _fetch_folder_rules(
     client: httpx.Client, profile_id: str, folder_id: str
 ) -> list[str]:
     """Fetch rule PKs for a single folder, logging and skipping on error."""
+    url = f"{config.API_BASE}/{profile_id}/rules/{folder_id}"
     try:
-        data = sync._api_get(
-            client, f"{config.API_BASE}/{profile_id}/rules/{folder_id}"
-        ).json()
-        folder_rules = data.get("body", {}).get("rules", [])
-        return [pk for rule in folder_rules if (pk := rule.get("PK"))]
-    except httpx.HTTPError as e:
-        sync.log.debug(
-            "Could not fetch rules for folder %s (will skip): %s",
-            folder_id,
-            sanitize_for_log(e),
-        )
+        rules = sync._api_get(client, url).json().get("body", {}).get("rules", [])
+        return [pk for rule in rules if (pk := rule.get("PK"))]
+    except httpx.HTTPError as err:
+        msg = "Could not fetch rules for folder %s (will skip): %s"
+        sync.log.debug(msg, folder_id, sanitize_for_log(err))
         return []
-    except Exception as e:
+    except Exception as err:
         # Individual folder failure should not crash the overall sync.
         sync.log.warning(
-            f"Error fetching rules for folder {folder_id}: {sanitize_for_log(e)}"
+            f"Error fetching rules for folder {folder_id}: {sanitize_for_log(err)}"
         )
         return []
 
