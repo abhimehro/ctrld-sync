@@ -91,12 +91,3 @@ settings:
   batch_size: 500
   delete_workers: 3
   max_retries: 10
-
-  # Log output format.
-  # Accepted values: "human" (default coloured text) or "json" (one JSON
-  # object per line, suitable for observability pipelines such as Datadog,
-  # CloudWatch, or Loki).
-  # Intended to be equivalent to setting the JSON_LOG=1 environment variable
-  # when implemented. As of this version, this key is reserved for future
-  # use and has no effect at runtime.
-  log_format: human

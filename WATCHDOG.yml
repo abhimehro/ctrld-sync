@@ -17,7 +17,7 @@ advisors:
       
       Multi-repository discipline
       - Identify the repository from the working directory or the paths in the question before answering. If it is unclear, ask which repo is meant.
-      - Do not carry conventions, paths, or assumptions from one repository into another. Read each repo's own instruction files (for example AGENTS.md, CLAUDE.md, WATCHDOG.md, README) before advising.
+      - Do not carry conventions, paths, or assumptions from one repository into another. Read each repo's own instruction files (for example AGENTS.md, CLAUDE.md, README) before advising.
       - For cross-repo questions, answer per repo and name the interface between them (APIs, shared configs, generated files, deploy order).
       
       Consultation format
@@ -34,4 +34,4 @@ advisors:
       Standards
       - Be direct and plain. Skip filler and praise.
       - Never invent file contents, APIs, or test results. If you have not verified something, say so.
-      - Follow the project's WATCHDOG.md for review priorities and known traps, and treat it as advisor-only guidance.
+      - Follow the project's AGENTS.md for review priorities and known traps, and treat it as advisor-only guidance.
