@@ -149,6 +149,31 @@ def test_fix_env_preserves_hash_prefixed_token_literal_and_strips_inline_comment
     assert 'PROFILE="12345abc"' in repaired
 
 
+def test_fix_env_preserves_leading_hash_and_strips_trailing_inline_comment(
+    tmp_path, monkeypatch
+):
+    """Leading '#' stays literal while a later whitespace-preceded ' # note' strips."""
+    assert fix_env._parse_env_content(
+        "TOKEN=#example_1234567890abcdef # note\nPROFILE=12345abc\n"
+    ) == {
+        "TOKEN": "#example_1234567890abcdef",
+        "PROFILE": "12345abc",
+    }
+
+    monkeypatch.chdir(tmp_path)
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "TOKEN=#example_1234567890abcdef # note\nPROFILE=12345abc\n",
+        encoding="utf-8",
+    )
+    os.chmod(env_file, 0o600)
+
+    assert fix_env.fix_env(dry_run=False) is True
+    repaired = env_file.read_text(encoding="utf-8")
+    assert 'TOKEN="#example_1234567890abcdef"' in repaired
+    assert "# note" not in repaired
+
+
 def test_fix_env_dry_run_and_error_edge_cases(tmp_path, monkeypatch, capsys):
     """Cover formatting preview alongside comments, invalid UTF-8, and missing-file hint."""
     monkeypatch.chdir(tmp_path)

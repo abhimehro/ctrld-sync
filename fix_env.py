@@ -56,11 +56,9 @@ def _strip_inline_comment(raw_val: str) -> tuple[str, bool]:
                     return val[: idx + 1] + tail_parts[0], True
                 return val, False
         return val, False
-    if val.startswith("#"):
+    if val.startswith("#") and leading_ws > 0:
         # python-dotenv requires whitespace between '=' and '#' for a comment.
-        if leading_ws > 0:
-            return "", True
-        return val, False
+        return "", True
     parts = re.split(r"\s+#", val, maxsplit=1)
     if len(parts) == 2:
         return parts[0].strip(), True
