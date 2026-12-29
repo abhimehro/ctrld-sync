@@ -70,3 +70,12 @@ tools:
     - snyk@1.1295.0
     - trivy@0.76.2
     - trufflehog@3.100.1
+
+merge:
+  required_statuses:
+    - CodeScene Code Health Review (main)
+    - SonarCloud Code Analysis
+    - Codacy Static Code Analysis
+    - CodeQL
+    - Analyze (actions)
+    - Analyze (python)
