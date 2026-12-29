@@ -1,9 +1,12 @@
+import argparse
 import contextlib
 import os
 import re
+import stat
+import sys
 import tempfile
 
-__all__ = ["fix_env", "clean_val", "escape_val"]
+__all__ = ["fix_env", "clean_val", "escape_val", "main"]
 
 
 # Helper to clean quotes (curly or straight)
@@ -89,7 +92,7 @@ def _write_env_securely(new_content):
         return True
 
     except OSError as e:
-        print(f"Error writing .env: {e}")
+        print(f"Error writing .env: {e}", file=sys.stderr)
         # Clean up temp file on error
         if temp_file and os.path.exists(temp_file):
             with contextlib.suppress(OSError):
@@ -97,7 +100,28 @@ def _write_env_securely(new_content):
         return False
 
 
-def fix_env():
+def _describe_dry_run_changes(
+    content: str,
+    new_content: str,
+    parsed: dict[str, str],
+    real_token: str,
+    real_profiles: str,
+    mode: int | None,
+) -> list[str]:
+    """Summarize pending .env changes without exposing secret values."""
+    changes: list[str] = []
+    if real_token != parsed.get("TOKEN", "") or real_profiles != parsed.get(
+        "PROFILE", ""
+    ):
+        changes.append("swap/correct TOKEN and PROFILE assignments")
+    if new_content != content:
+        changes.append("standardize quotes and formatting")
+    if mode != 0o600:
+        changes.append("set permissions to 600")
+    return changes
+
+
+def fix_env(dry_run: bool = False) -> bool:
     """Read `.env`, correct swapped TOKEN/PROFILE assignments, and rewrite securely.
 
     Uses heuristics to detect if TOKEN and PROFILE values have been swapped
@@ -105,22 +129,40 @@ def fix_env():
     Writes the corrected values back using an atomic O_EXCL temp-file replace
     with 0o600 permissions to prevent symlink attacks and privilege escalation.
 
-    Prints a notice and returns early if `.env` is not found.
+    When ``dry_run`` is True, reports pending changes without modifying `.env`.
+    Returns True when `.env` was fixed or inspected cleanly, False on error.
     """
     # Security: Don't follow symlinks when fixing .env
     # This prevents attacks where .env is symlinked to a system file
     if os.path.islink(".env"):
         print(
-            "Security Warning: .env is a symlink. Skipping to avoid damaging target file."
+            "Security Warning: .env is a symlink. Skipping to avoid damaging target file.",
+            file=sys.stderr,
         )
-        return
+        print(
+            "Hint: Remove the symlink and create a regular .env file with TOKEN and PROFILE before re-running.",
+            file=sys.stderr,
+        )
+        return False
 
     try:
-        with open(".env") as f:
+        with open(".env", encoding="utf-8") as f:
             content = f.read()
+            mode: int | None = stat.S_IMODE(os.fstat(f.fileno()).st_mode)
     except FileNotFoundError:
-        print("No .env file found.")
-        return
+        print("Error: No .env file found in the current directory.", file=sys.stderr)
+        print(
+            "Hint: Create a .env file with TOKEN and PROFILE, or run 'python main.py' for interactive setup.",
+            file=sys.stderr,
+        )
+        return False
+    except OSError as e:
+        print(f"Error reading .env: {e}", file=sys.stderr)
+        print(
+            "Hint: Verify .env is a readable regular file owned by your user.",
+            file=sys.stderr,
+        )
+        return False
 
     parsed = _parse_env_content(content)
     real_token, real_profiles = _resolve_assignments(parsed)
@@ -130,12 +172,42 @@ def fix_env():
         f'TOKEN="{escape_val(real_token)}"\nPROFILE="{escape_val(real_profiles)}"\n'
     )
 
+    if dry_run:
+        changes = _describe_dry_run_changes(
+            content, new_content, parsed, real_token, real_profiles, mode
+        )
+        if changes:
+            print(f"Dry run: would update .env ({', '.join(changes)}).")
+        else:
+            print("Dry run: .env is already normalized with 600 permissions.")
+        return True
+
     if _write_env_securely(new_content):
         print(
             "Fixed .env file: standardized quotes and corrected variable assignments."
         )
         print("Security: .env permissions set to 600 (read/write only by owner).")
+        return True
+
+    return False
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for normalizing and securing a local `.env` file."""
+    parser = argparse.ArgumentParser(
+        description=(
+            "Fix swapped TOKEN/PROFILE assignments and normalize quotes and "
+            "0600 permissions in a local .env file."
+        )
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview changes without modifying .env.",
+    )
+    args = parser.parse_args(argv)
+    return 0 if fix_env(dry_run=args.dry_run) else 1
 
 
 if __name__ == "__main__":
-    fix_env()
+    raise SystemExit(main())
