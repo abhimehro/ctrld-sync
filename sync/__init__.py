@@ -43,18 +43,11 @@ get_all_existing_rules = sync.rules.get_all_existing_rules
 push_rules = sync.batches.push_rules
 _build_plan_entry = sync.plan._build_plan_entry
 _fetch_all_folder_data = sync.plan._fetch_all_folder_data
-describe_apply_intents = sync.plan.describe_apply_intents
 _FolderPreparationContext = sync.profile._FolderPreparationContext
 _prepare_folders_and_rules = sync.profile._prepare_folders_and_rules
 process_single_folder = sync.profile.process_single_folder
 _process_single_folder = sync.profile.process_single_folder
 sync_profile = sync.profile.sync_profile
-build_snapshot = sync.recovery.build_snapshot
-clear_snapshot = sync.recovery.clear_snapshot
-load_snapshot = sync.recovery.load_snapshot
-recover_missing_folders = sync.recovery.recover_missing_folders
-snapshot_path = sync.recovery.snapshot_path
-write_snapshot = sync.recovery.write_snapshot
 
 __all__ = [
     "create_client",

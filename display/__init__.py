@@ -18,15 +18,8 @@ from .output import (
     _print_completion,
     _print_hint,
 )
-from .plan import (  # noqa: F401
-    _format_dimmed_hint,
-    _format_empty_warning,
-    _format_folder_line,
-    _format_plan_header,
-    _get_action_text,
-    _resolve_folder_action,
-    print_plan_details,
-)
+from .plan import _resolve_folder_action as _resolve_folder_action
+from .plan import print_plan_details
 from .progress import (
     _get_progress_bar_width,  # noqa: F401
     countdown_timer,
@@ -38,16 +31,10 @@ from .prompts import (
     get_password,
     get_validated_input,
 )
-from .stats import (  # noqa: F401
-    display_api_statistics,
-    display_cache_statistics,
-    display_rate_limit_status,
-    display_statistics,
-)
+from .stats import display_statistics
 from .tables import (
     _get_display_profile,
     _print_dashboard_url,
-    _print_hint_if_no_folders,  # noqa: F401
     _print_success_text,
     _render_ascii_table,
     _render_unicode_table,
