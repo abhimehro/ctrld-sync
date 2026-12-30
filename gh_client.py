@@ -228,7 +228,8 @@ def _fetch_remote_data(
 
 
 def _gh_get(url: str) -> dict:
-    """Fetch blocklist JSON with in-memory, disk, and conditional HTTP caching.
+    """
+    Fetch blocklist JSON with in-memory, disk, and conditional HTTP caching.
 
     SECURITY: Validates data structure regardless of cache source.
     """
