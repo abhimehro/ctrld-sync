@@ -34,6 +34,7 @@ def _resolve_folder_action(folder: PlanFolderEntry) -> tuple[str, str, str]:
 
 
 def _get_action_text(folder: PlanFolderEntry) -> str:
+    """Return the rendered action label (Block/Allow/Mixed) for a folder."""
     label, icon, color_attr = _resolve_folder_action(folder)
     if USE_COLORS:
         return f"({getattr(Colors, color_attr)}{icon} {label}{Colors.ENDC})"
@@ -41,18 +42,21 @@ def _get_action_text(folder: PlanFolderEntry) -> str:
 
 
 def _format_plan_header(profile: str) -> str:
+    """Return the header line for a plan details block."""
     if USE_COLORS:
         return f"\n{Colors.HEADER}📝 Plan Details for {profile}:{Colors.ENDC}"
     return f"\n📝 Plan Details for {profile}:"
 
 
 def _format_empty_warning() -> str:
+    """Return the warning shown when a plan has no folders."""
     if USE_COLORS:
         return f"  {Colors.WARNING}⚠️  No folders to sync.{Colors.ENDC}"
     return "  ⚠️  No folders to sync."
 
 
 def _format_dimmed_hint(hint: str) -> str:
+    """Return a hint string, dimmed when colors are enabled."""
     if USE_COLORS:
         return f"{Colors.DIM}{hint}{Colors.ENDC}"
     return hint
@@ -61,6 +65,7 @@ def _format_dimmed_hint(hint: str) -> str:
 def _format_folder_line(
     folder: PlanFolderEntry, max_name_len: int, max_rules_len: int
 ) -> str:
+    """Return a single formatted folder line for the plan details table."""
     name = sanitize_for_log(folder.get("name", "Unknown"))
     rules_count = folder.get("rules", 0)
     formatted_rules = f"{rules_count:,}"

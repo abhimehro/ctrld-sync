@@ -117,6 +117,7 @@ def _record_cache_miss() -> None:
 
 
 def _parse_and_cache_response(url: str, r: httpx.Response) -> dict:
+    """Validate, stream, parse, and cache a blocklist response."""
     _validate_content_type(url, r)
     body_bytes = _read_body(url, r)
     data = _parse_json_bytes(url, body_bytes)
