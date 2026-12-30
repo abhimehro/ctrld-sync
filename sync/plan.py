@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import concurrent.futures
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import httpx
 
@@ -12,7 +13,7 @@ import sync
 from display import Colors
 from gh_client import fetch_folder_data
 from models import FolderData, PlanEntry, RuleAction
-from validation import sanitize_for_log
+from validation import parse_binary_action_value, sanitize_for_log
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +43,33 @@ def _hostnames_from_rules(rules: list | None) -> list[str]:
     return [pk for rule in rules if (pk := rule.get("PK"))]
 
 
+_MISSING = object()
+
+
+def _parse_binary_action_field(
+    raw_action: Mapping[str, Any], field: str, default: int
+) -> int:
+    """Parse a documented binary action field (0 or 1), accepting numeric strings."""
+    if field not in raw_action:
+        return default
+    parsed = parse_binary_action_value(raw_action[field])
+    if parsed is None:
+        raise ValueError(f"Invalid action.{field}: expected 0 or 1")
+    return parsed
+
+
+def _extract_rule_action(raw_action: Any = _MISSING) -> RuleAction:
+    """Extract a validated RuleAction, defaulting only omitted action/fields."""
+    if raw_action is _MISSING:
+        return RuleAction(do=0, status=1)
+    if not isinstance(raw_action, Mapping):
+        raise ValueError("Invalid action payload: expected a mapping")
+    return RuleAction(
+        do=_parse_binary_action_field(raw_action, "do", 0),
+        status=_parse_binary_action_field(raw_action, "status", 1),
+    )
+
+
 def describe_apply_intents(
     folder_data_list: Sequence[FolderData],
 ) -> list[ApplyFolderIntent]:
@@ -54,17 +82,12 @@ def describe_apply_intents(
     for folder_data in folder_data_list:
         grp = folder_data["group"]
         name = grp["group"].strip()
-        main_do = grp.get("action", {}).get("do", 0)
-        main_status = grp.get("action", {}).get("status", 1)
-        main_action = RuleAction(do=main_do, status=main_status)
+        main_action = _extract_rule_action(grp.get("action", _MISSING))
 
         if "rule_groups" in folder_data:
             batches = tuple(
                 ApplyRuleBatch(
-                    action=RuleAction(
-                        do=rule_group.get("action", {}).get("do", 0),
-                        status=rule_group.get("action", {}).get("status", 1),
-                    ),
+                    action=_extract_rule_action(rule_group.get("action", _MISSING)),
                     hostnames=_hostnames_from_rules(rule_group.get("rules", [])),
                 )
                 for rule_group in folder_data["rule_groups"]
@@ -105,6 +128,9 @@ def _fetch_all_folder_data(folder_urls: Sequence[str]) -> list[FolderData] | Non
             try:
                 result = future.result()
                 if result:
+                    # Validate action semantics per URL so one bad source cannot
+                    # abort planning for valid sibling folders.
+                    describe_apply_intents([result])
                     folder_data_list.append(result)
             except (httpx.HTTPError, KeyError, ValueError) as e:
                 sync.log.error(
