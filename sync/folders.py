@@ -29,6 +29,19 @@ class _GroupLookupResult:
     folder_id: str | None = None
 
 
+def _format_http_error_hint(error: Exception) -> str:
+    """Return a formatted ' | hint: ...' suffix for HTTP/network errors."""
+    if isinstance(error, httpx.HTTPStatusError):
+        status = error.response.status_code
+        hint = config._STATUS_HINTS.get(status, f"HTTP {status}")
+        return f" | hint: {hint}"
+    if isinstance(error, httpx.TimeoutException):
+        return f" | hint: {_TIMEOUT_HINT}"
+    if isinstance(error, httpx.ConnectError):
+        return f" | hint: {_CONNECT_ERROR_HINT}"
+    return ""
+
+
 def list_existing_folders(client: httpx.Client, profile_id: str) -> dict[str, str]:
     """
     Retrieves all existing folders (groups) for a given profile.
@@ -41,13 +54,7 @@ def list_existing_folders(client: httpx.Client, profile_id: str) -> dict[str, st
         parsed = _parse_folders_response(response.json())
         return {} if parsed is None else parsed
     except (httpx.HTTPError, KeyError) as e:
-        hint = ""
-        if isinstance(e, httpx.HTTPStatusError):
-            hint = f" | hint: {config._STATUS_HINTS.get(e.response.status_code, f'HTTP {e.response.status_code}')}"
-        elif isinstance(e, httpx.TimeoutException):
-            hint = f" | hint: {_TIMEOUT_HINT}"
-        elif isinstance(e, httpx.ConnectError):
-            hint = f" | hint: {_CONNECT_ERROR_HINT}"
+        hint = _format_http_error_hint(e)
         sync.log.error(f"Failed to list existing folders{hint}: {sanitize_for_log(e)}")
         return {}
 
@@ -118,15 +125,7 @@ def verify_access_and_get_folders(
         sync.log.error(f"API Request Failed ({code}): {sanitize_for_log(e)}")
         return None
     except httpx.RequestError as err:
-        hint = (
-            f" | hint: {_TIMEOUT_HINT}"
-            if isinstance(err, httpx.TimeoutException)
-            else (
-                f" | hint: {_CONNECT_ERROR_HINT}"
-                if isinstance(err, httpx.ConnectError)
-                else ""
-            )
-        )
+        hint = _format_http_error_hint(err)
         sync.log.error(
             "Network error during access verification: %s%s",
             sanitize_for_log(err),
@@ -152,13 +151,7 @@ def delete_folder(
         )
         return True
     except httpx.HTTPError as e:
-        hint = ""
-        if isinstance(e, httpx.HTTPStatusError):
-            hint = f" | hint: {config._STATUS_HINTS.get(e.response.status_code, f'HTTP {e.response.status_code}')}"
-        elif isinstance(e, httpx.TimeoutException):
-            hint = f" | hint: {_TIMEOUT_HINT}"
-        elif isinstance(e, httpx.ConnectError):
-            hint = f" | hint: {_CONNECT_ERROR_HINT}"
+        hint = _format_http_error_hint(e)
         sync.log.error(
             f"Failed to delete folder {sanitize_for_log(name)} (ID {sanitize_for_log(folder_id)}){hint}: {sanitize_for_log(e)}"
         )
@@ -283,9 +276,7 @@ def create_folder(ctx: SyncContext, name: str, action: RuleAction) -> str | None
         return _poll_for_folder_id(ctx, name)
 
     except (httpx.HTTPError, KeyError) as e:
-        hint = ""
-        if isinstance(e, httpx.HTTPStatusError):
-            hint = f" | hint: {config._STATUS_HINTS.get(e.response.status_code, f'HTTP {e.response.status_code}')}"
+        hint = _format_http_error_hint(e)
         sync.log.error(
             f"Failed to create folder {sanitize_for_log(name)}{hint}: {sanitize_for_log(e)}"
         )
