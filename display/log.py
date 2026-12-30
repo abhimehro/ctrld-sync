@@ -7,12 +7,20 @@ import logging
 import os
 import time
 
-from .colors import Colors
+from .colors import USE_COLORS, Colors
 
 
 class ColoredFormatter(logging.Formatter):
     """Custom formatter to add colors to log levels."""
 
+    _LEVEL_COLOR_ATTRS: dict[int, tuple[str, ...]] = {
+        logging.DEBUG: ("BLUE",),
+        logging.INFO: ("CYAN",),
+        logging.WARNING: ("WARNING",),
+        logging.ERROR: ("FAIL",),
+        logging.CRITICAL: ("FAIL", "BOLD"),
+    }
+    # Retained for callers inspecting LEVEL_COLORS; format() resolves Colors dynamically.
     LEVEL_COLORS = {
         logging.DEBUG: Colors.BLUE,
         logging.INFO: Colors.CYAN,
@@ -27,14 +35,27 @@ class ColoredFormatter(logging.Formatter):
             "%(asctime)s | %(levelname)s | %(message)s", datefmt="%H:%M:%S"
         )
 
+    def _resolve_level_color(self, levelno: int) -> str:
+        """Resolve ANSI color prefix for a log level at format time."""
+        attrs = self._LEVEL_COLOR_ATTRS.get(levelno)
+        if attrs is not None:
+            return "".join(getattr(Colors, attr) for attr in attrs)
+        return self.LEVEL_COLORS.get(levelno, "")
+
     def format(self, record):
         original_levelname = record.levelname
-        color = self.LEVEL_COLORS.get(record.levelno, Colors.ENDC)
         padded_level = f"{original_levelname:<8}"
-        record.levelname = f"{color}{padded_level}{Colors.ENDC}"
-        result = self.delegate_formatter.format(record)
-        record.levelname = original_levelname
-        return result
+        try:
+            if USE_COLORS:
+                color = self._resolve_level_color(record.levelno)
+                record.levelname = (
+                    f"{color}{padded_level}{Colors.ENDC}" if color else padded_level
+                )
+            else:
+                record.levelname = padded_level
+            return self.delegate_formatter.format(record)
+        finally:
+            record.levelname = original_levelname
 
 
 class JsonFormatter(logging.Formatter):
