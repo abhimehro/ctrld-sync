@@ -34,7 +34,7 @@ def _resolve_folder_action(folder: PlanFolderEntry) -> tuple[str, str, str]:
 
 
 def _get_action_text(folder: PlanFolderEntry) -> str:
-    """Determine the rendered action label (Block/Allow/Mixed) for a folder."""
+    """Return the rendered action label (Block/Allow/Mixed) for a folder."""
     label, icon, color_attr = _resolve_folder_action(folder)
     if USE_COLORS:
         return f"({getattr(Colors, color_attr)}{icon} {label}{Colors.ENDC})"
@@ -101,7 +101,6 @@ def print_plan_details(plan_entry: PlanEntry) -> None:
         )
         return
 
-    # Calculate max width for alignment
     max_name_len = max(
         # Use the same default ("Unknown") as when printing, so alignment is accurate
         (_display_len(sanitize_for_log(f.get("name", "Unknown"))) for f in folders),

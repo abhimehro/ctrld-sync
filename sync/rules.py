@@ -14,7 +14,6 @@ from validation import is_valid_rule, sanitize_for_log
 
 
 def _fetch_root_rules(client: httpx.Client, profile_id: str) -> list[str]:
-    """Fetch root-level rule PKs, returning an empty list on HTTP failure."""
     try:
         data = sync._api_get(client, f"{config.API_BASE}/{profile_id}/rules").json()
         root_rules = data.get("body", {}).get("rules", [])
@@ -30,7 +29,6 @@ def _fetch_root_rules(client: httpx.Client, profile_id: str) -> list[str]:
 def _fetch_folder_rules(
     client: httpx.Client, profile_id: str, folder_id: str
 ) -> list[str]:
-    """Fetch rule PKs for a single folder, logging and skipping on error."""
     try:
         data = sync._api_get(
             client, f"{config.API_BASE}/{profile_id}/rules/{folder_id}"
@@ -54,13 +52,7 @@ def get_all_existing_rules(
     profile_id: str,
     known_folders: dict[str, str] | None = None,
 ) -> set[str]:
-    """
-    Fetches all existing rules across root and all folders.
-
-    Retrieves rules from the root level and all folders in parallel.
-    Uses known_folders to avoid redundant API calls when provided.
-    Returns set of rule IDs.
-    """
+    """Return rule PKs from the profile root and all folders (parallel when needed)."""
     all_rules: set[str] = set()
 
     try:
@@ -108,13 +100,9 @@ def get_all_existing_rules(
 def _deduplicate_hostnames(
     existing_rules: set[str], hostnames: list[str]
 ) -> dict[str, None]:
-    """Optimization 1: Deduplicate and filter existing rules efficiently."""
     if not existing_rules:
         return dict.fromkeys(hostnames)
 
-    # Filter first using itertools.filterfalse (C-speed), then deduplicate with dict.fromkeys.
-    # This prevents redundant dictionary insertions for rules already in existing_rules,
-    # and avoids materializing a large intermediate list before deduplication.
     return dict.fromkeys(itertools.filterfalse(existing_rules.__contains__, hostnames))
 
 
@@ -124,7 +112,6 @@ def _log_filtering_results(
     filtered_hostnames: list[str],
     folder_name: str,
 ) -> None:
-    """Logs statistics for dropped entries and duplicated rules."""
     skipped_unsafe = len(unique_hostnames_dict) - len(filtered_hostnames)
 
     if skipped_unsafe > 0:
@@ -152,9 +139,6 @@ def _filter_rules_for_folder(
     hostnames: list[str],
     folder_name: str,
 ) -> list[str]:
-    """
-    Deduplicates and filters hostnames, logging dropped entries.
-    """
     unique_hostnames_dict = _deduplicate_hostnames(existing_rules, hostnames)
 
     # NOTE: Use is_valid_rule (length + charset) so the hot path cannot drift
