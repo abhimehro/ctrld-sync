@@ -242,6 +242,6 @@ mock_response.headers = {"Retry-After": "5", "X-RateLimit-Remaining": "0"}
 ## Further Reading
 
 - **PERFORMANCE.md**: General performance patterns and cache optimization
-- **main.py:932**: `_retry_request()` implementation with rate limit handling
-- **main.py:653**: `_parse_rate_limit_headers()` parsing logic
+- **api_client.py** (`_retry_request()`): retry implementation with rate limit handling
+- **api_client.py** (`_parse_rate_limit_headers()`): rate-limit header parsing logic
 - **tests/test_rate_limit.py**: Comprehensive rate limit test suite

@@ -24,10 +24,10 @@ need to get started.
    cd ctrld-sync
    ```
 
-2. **Install all dependencies** (runtime + dev extras)
+2. **Install all dependencies** (runtime + `dev` dependency group)
 
    ```bash
-   uv sync --all-extras
+   uv sync
    ```
 
    This creates a `.venv` in the project root and installs everything declared

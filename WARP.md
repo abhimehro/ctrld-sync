@@ -101,7 +101,7 @@ Safety/validation helpers:
 | `models.py`     | Pure data types (TypedDicts / dataclasses)                              | `RuleAction`, `SyncContext`, `FolderData`, `PlanEntry`, `SyncResult`                                                                                                                                 |
 | `validation.py` | Sanitization, hostname/URL/profile/folder validators, allowlist helpers | `sanitize_for_log`, `validate_hostname`, `validate_folder_url`, `validate_profile_id`, `is_valid_rule`, `is_valid_folder_name`, `DEFAULT_ALLOWED_BLOCKLIST_DOMAINS`, `set_allowed_blocklist_domains` |
 | `config.py`     | Defaults, config loading/validation, runtime constants                  | `DEFAULT_FOLDER_URLS`, `load_config`, `get_default_config`, `_resolve_folder_urls`, `_validate_config`, `BATCH_SIZE`, `MAX_RESPONSE_SIZE`                                                            |
-| `display/`      | Colors, prompts, progress bars, tables, logging formatters              | `Colors`, `USE_COLORS`, `AlertSystem`, `JsonFormatter`, `ColoredFormatter`, `render_progress_bar`, `countdown_timer`, `print_summary_table`                                                          |
+| `display/`      | Colors, prompts, progress bars, tables, logging formatters              | `Colors`, `USE_COLORS`, `JsonFormatter`, `ColoredFormatter`, `render_progress_bar`, `countdown_timer`, `print_summary_table`                                                                         |
 | `gh_client.py`  | `httpx` client for fetching blocklist JSON, in-memory cache             | `_gh_get`, `fetch_folder_data`, `warm_up_cache`                                                                                                                                                      |
 | `sync/`         | Folder/rule orchestration package                                       | `sync_profile`, `create_client`, `push_rules`, `create_folder`, `delete_folder`, `verify_access_and_get_folders`                                                                                     |
 | `api_client.py` | Low-level Control D API helpers (HTTP + retries)                        | `_api_get`, `_api_post`, `_api_post_form`, `_api_delete`, `_retry_request`, `retry_with_jitter`                                                                                                      |
@@ -160,10 +160,9 @@ No helper module imports `main.py`.
      `{folder_name -> folder_id}` on success.
    - `sync.list_existing_folders()` – Helper that returns a
      `{folder_name -> folder_id}` mapping (used as fallback).
-   - `sync.get_all_existing_rules()` – Collects all existing rule PKs from both
-     the root and each folder, using a `ThreadPoolExecutor` to parallelize
-     per-folder fetches while accumulating into a shared `set` guarded by a
-     lock.
+   - `sync.get_all_existing_rules()` – Collects all existing rule PKs from the
+     root and each folder via a `ThreadPoolExecutor`; each worker returns a list
+     and the main thread merges results into `all_rules` as futures complete.
    - `sync.delete_folder()` – Deletes a folder by ID with error-logged failures.
    - `sync.create_folder()` – Creates a folder and tries to read its ID directly
      from the response; if that fails, it polls `GET /groups` with increasing
@@ -179,7 +178,7 @@ No helper module imports `main.py`.
      JSON document.
    - `gh_client.warm_up_cache()` – Pre-fetches and caches folder JSON
      definitions in parallel, so subsequent parsing is cheap.
-   - `sync._process_single_folder()` – Given one parsed folder JSON and a
+   - `sync.process_single_folder()` – Given one parsed folder JSON and a
      `models.SyncContext`, it:
      - Determines the main folder attributes (name, default action/status).
      - Creates the folder via `sync.create_folder()`.
@@ -205,7 +204,7 @@ No helper module imports `main.py`.
         - Build the global `existing_rules` set.
         - Sequentially process each folder (executor with `max_workers=1` to
           avoid rate-limit and ordering issues), calling
-          `sync._process_single_folder()` for each.
+          `sync.process_single_folder()` for each.
      5. Returns a boolean indicating whether all folders for that profile were
         processed successfully.
 

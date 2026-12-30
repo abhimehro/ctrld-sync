@@ -277,7 +277,7 @@ This project uses manual releases via GitHub Releases. To create a new release:
    # Verify tests pass
    uv run pytest tests/ test_main.py -v
 
-   # Verify security scans pass (dev extra provides bandit; same as CI's `uv run`)
+   # Verify bandit passes (dev dependency group; same as CI `uv run`)
    uv run bandit -r main.py models.py validation.py config.py display/ gh_client.py sync/ api_client.py cache.py fix_env.py -ll
    ```
 
@@ -364,7 +364,7 @@ When updating dependencies:
    ```toml
    [project]
    dependencies = [
-       "httpx==0.28.1",
+       "httpx==0.29.0",
        "python-dotenv==1.2.4",
        "pyyaml==6.0.3",
    ]
