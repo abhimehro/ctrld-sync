@@ -1,10 +1,6 @@
 """
 API client layer for Control D Sync.
 
-Provides HTTP retry logic, rate-limit header tracking, and thin wrappers
-around httpx calls.  Extracted from main.py to improve testability and make
-it easier to add retry strategies.
-
 **Dependency contract with main.py**
 -------------------------------------
 This module is intentionally free of imports from main.py to avoid circular
@@ -26,7 +22,7 @@ import random
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NoReturn
 
 import httpx
 
@@ -203,23 +199,7 @@ def _process_rate_limit_headers(headers: httpx.Headers) -> None:
 
 
 def _parse_rate_limit_headers(response: httpx.Response) -> None:
-    """
-    Parse rate limit headers from API response and update global tracking.
-
-    Supports standard rate limit headers:
-    - X-RateLimit-Limit: Maximum requests per window
-    - X-RateLimit-Remaining: Requests remaining in current window
-    - X-RateLimit-Reset: Unix timestamp when limit resets
-    - Retry-After: Seconds to wait (priority on 429 responses)
-
-    This enables:
-    1. Proactive throttling when approaching limits
-    2. Visibility into API quota usage
-    3. Smarter retry strategies based on actual limit state
-
-    THREAD-SAFE: Uses _rate_limit_lock to protect shared state
-    GRACEFUL: Invalid/missing headers are ignored (no crashes)
-    """
+    """Parse X-RateLimit-* headers from *response* and update global tracking."""
     headers = response.headers
 
     # Fast path: skip parsing overhead if no standard headers exist (most responses)
@@ -264,12 +244,7 @@ def retry_with_jitter(
 
 def _is_server_error(e: Exception) -> bool:
     """Check if exception is a 5xx server error."""
-    return (
-        isinstance(e, httpx.HTTPStatusError)
-        and hasattr(e, "response")
-        and e.response is not None
-        and e.response.status_code >= 500
-    )
+    return isinstance(e, httpx.HTTPStatusError) and e.response.status_code >= 500
 
 
 def _get_error_hint(e: Exception) -> str:
@@ -294,7 +269,7 @@ def _log_debug_response_content(e: Exception) -> None:
         log.debug(f"Response content: {_sanitize_fn(response.text)}")
 
 
-def _handle_rate_limit(
+def _handle_rate_limit(  # noqa: RET503
     e: httpx.HTTPStatusError, attempt: int, max_retries: int
 ) -> bool:
     """
@@ -337,16 +312,17 @@ def _handle_rate_limit(
         return True
     _raise_sanitized_status_error(e)
 
-    return False
 
-
-def _raise_sanitized_status_error(e: Exception) -> None:
-    if isinstance(e, httpx.HTTPStatusError):
-        raise httpx.HTTPStatusError(
-            _sanitize_fn(str(e)),
-            request=e.request,
-            response=e.response,
-        ) from None
+def _raise_sanitized_status_error(err: Exception) -> NoReturn:
+    match err:
+        case httpx.HTTPStatusError(request=request, response=response):
+            raise httpx.HTTPStatusError(
+                _sanitize_fn(str(err)),
+                request=request,
+                response=response,
+            ) from None
+        case _:
+            raise err
 
 
 def _check_client_error(e: httpx.HTTPStatusError) -> None:
@@ -380,16 +356,7 @@ def _retry_request(
     delay: float | None = None,
 ) -> httpx.Response:
     """
-    Retry request with exponential backoff and full jitter.
-
-    RETRY STRATEGY:
-    - Uses retry_with_jitter() for full jitter: delay drawn from [0, min(delay*2^attempt, MAX_RETRY_DELAY)]
-    - Full jitter prevents thundering herd when multiple clients fail simultaneously
-
-    RATE LIMIT HANDLING:
-    - Parses X-RateLimit-* headers from all API responses
-    - On 429 (Too Many Requests): uses Retry-After header if present
-    - Logs warnings when approaching rate limits (< 20% remaining)
+    Retry *request_func* with exponential backoff, full jitter, and rate-limit handling.
 
     SECURITY:
     - Does NOT retry 4xx client errors (except 429)
@@ -399,19 +366,12 @@ def _retry_request(
     for attempt in range(max_retries):
         try:
             response = request_func()
-
-            # Parse rate limit headers from successful responses
-            # This gives us visibility into quota usage even when requests succeed
             _parse_rate_limit_headers(response)
-
             response.raise_for_status()
             return response
-        except (httpx.HTTPError, httpx.TimeoutException) as e:
-            # Security Enhancement: Do not retry client errors (4xx) except 429 (Too Many Requests).
-            # Retrying 4xx errors is inefficient and can trigger security alerts or rate limits.
+        except httpx.HTTPError as e:  # pylint: disable=invalid-name
+            # SECURITY: Do not retry 4xx client errors (except 429); retries can trigger alerts or limits.
             if isinstance(e, httpx.HTTPStatusError):
-                # Parse rate limit headers even from error responses
-                # This helps us understand why we hit limits
                 _parse_rate_limit_headers(e.response)
 
                 if _handle_rate_limit(e, attempt, max_retries):
@@ -422,10 +382,7 @@ def _retry_request(
             if attempt == max_retries - 1:
                 _log_debug_response_content(e)
                 _raise_sanitized_status_error(e)
-                raise
 
-            # Full jitter exponential backoff: delay drawn from [0, min(delay * 2^attempt, MAX_RETRY_DELAY)]
-            # Spreads retries evenly across the full window to prevent thundering herd
             wait_time = retry_with_jitter(attempt, base_delay=delay)
             hint = _get_error_hint(e)
 
