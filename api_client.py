@@ -313,14 +313,14 @@ def _handle_rate_limit(  # noqa: RET503
     _raise_sanitized_status_error(e)
 
 
-def _raise_sanitized_status_error(e: Exception) -> NoReturn:
-    if isinstance(e, httpx.HTTPStatusError):
+def _raise_sanitized_status_error(exc: Exception) -> NoReturn:
+    if isinstance(exc, httpx.HTTPStatusError):
         raise httpx.HTTPStatusError(
-            _sanitize_fn(str(e)),
-            request=e.request,
-            response=e.response,
+            _sanitize_fn(str(exc)),
+            request=exc.request,
+            response=exc.response,
         ) from None
-    raise e
+    raise exc
 
 
 def _check_client_error(e: httpx.HTTPStatusError) -> None:
@@ -386,7 +386,7 @@ def _retry_request(
 
             log.warning(
                 f"Request failed (attempt {attempt + 1}/{max_retries}): "
-                f"{_sanitize_fn(exc)}{hint}. Retrying in {wait_time:.2f}s..."
+                f"{_sanitize_fn(exc)}{hint}. Retrying in {round(wait_time, 2)}s..."
             )
             time.sleep(wait_time)
 
