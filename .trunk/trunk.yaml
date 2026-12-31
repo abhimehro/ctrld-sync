@@ -16,7 +16,7 @@ lint:
     - black
     - isort
   enabled:
-    - mypy@2.4.1
+    - mypy@2.5.0
     - grype@0.122.1
     - pinact@4.1.1
     - actionlint@1.7.12
@@ -27,7 +27,7 @@ lint:
     - git-diff-check
     - hadolint@2.15.1
     - osv-scanner@2.7.1
-    - ruff@0.17.6
+    - ruff@0.17.7
     - shellcheck@0.11.0
     - shfmt@3.14.1
     - taplo@0.10.0
