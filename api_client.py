@@ -367,26 +367,26 @@ def _retry_request(
             _parse_rate_limit_headers(response)
             response.raise_for_status()
             return response
-        except httpx.HTTPError as e:
+        except httpx.HTTPError as exc:
             # SECURITY: Do not retry 4xx client errors (except 429); retries can trigger alerts or limits.
-            if isinstance(e, httpx.HTTPStatusError):
-                _parse_rate_limit_headers(e.response)
+            if isinstance(exc, httpx.HTTPStatusError):
+                _parse_rate_limit_headers(exc.response)
 
-                if _handle_rate_limit(e, attempt, max_retries):
+                if _handle_rate_limit(exc, attempt, max_retries):
                     continue
 
-                _check_client_error(e)
+                _check_client_error(exc)
 
             if attempt == max_retries - 1:
-                _log_debug_response_content(e)
-                _raise_sanitized_status_error(e)
+                _log_debug_response_content(exc)
+                _raise_sanitized_status_error(exc)
 
             wait_time = retry_with_jitter(attempt, base_delay=delay)
-            hint = _get_error_hint(e)
+            hint = _get_error_hint(exc)
 
             log.warning(
                 f"Request failed (attempt {attempt + 1}/{max_retries}): "
-                f"{_sanitize_fn(e)}{hint}. Retrying in {wait_time:.2f}s..."
+                f"{_sanitize_fn(exc)}{hint}. Retrying in {wait_time:.2f}s..."
             )
             time.sleep(wait_time)
 
