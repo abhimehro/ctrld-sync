@@ -314,14 +314,15 @@ def _handle_rate_limit(  # noqa: RET503
 
 
 def _raise_sanitized_status_error(err: Exception) -> NoReturn:
-    if isinstance(err, httpx.HTTPStatusError):
-        status_error = err
-        raise httpx.HTTPStatusError(
-            _sanitize_fn(str(status_error)),
-            request=status_error.request,
-            response=status_error.response,
-        ) from None
-    raise err
+    match err:
+        case httpx.HTTPStatusError(request=request, response=response):
+            raise httpx.HTTPStatusError(
+                _sanitize_fn(str(err)),
+                request=request,
+                response=response,
+            ) from None
+        case _:
+            raise err
 
 
 def _check_client_error(e: httpx.HTTPStatusError) -> None:
