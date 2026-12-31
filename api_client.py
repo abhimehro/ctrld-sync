@@ -313,14 +313,15 @@ def _handle_rate_limit(  # noqa: RET503
     _raise_sanitized_status_error(e)
 
 
-def _raise_sanitized_status_error(exc: Exception) -> NoReturn:
-    if isinstance(exc, httpx.HTTPStatusError):
+def _raise_sanitized_status_error(err: Exception) -> NoReturn:
+    if isinstance(err, httpx.HTTPStatusError):
+        status_error = err
         raise httpx.HTTPStatusError(
-            _sanitize_fn(str(exc)),
-            request=exc.request,
-            response=exc.response,
+            _sanitize_fn(str(status_error)),
+            request=status_error.request,
+            response=status_error.response,
         ) from None
-    raise exc
+    raise err
 
 
 def _check_client_error(e: httpx.HTTPStatusError) -> None:
@@ -367,26 +368,26 @@ def _retry_request(
             _parse_rate_limit_headers(response)
             response.raise_for_status()
             return response
-        except httpx.HTTPError as exc:
+        except httpx.HTTPError as e:
             # SECURITY: Do not retry 4xx client errors (except 429); retries can trigger alerts or limits.
-            if isinstance(exc, httpx.HTTPStatusError):
-                _parse_rate_limit_headers(exc.response)
+            if isinstance(e, httpx.HTTPStatusError):
+                _parse_rate_limit_headers(e.response)
 
-                if _handle_rate_limit(exc, attempt, max_retries):
+                if _handle_rate_limit(e, attempt, max_retries):
                     continue
 
-                _check_client_error(exc)
+                _check_client_error(e)
 
             if attempt == max_retries - 1:
-                _log_debug_response_content(exc)
-                _raise_sanitized_status_error(exc)
+                _log_debug_response_content(e)
+                _raise_sanitized_status_error(e)
 
             wait_time = retry_with_jitter(attempt, base_delay=delay)
-            hint = _get_error_hint(exc)
+            hint = _get_error_hint(e)
 
             log.warning(
                 f"Request failed (attempt {attempt + 1}/{max_retries}): "
-                f"{_sanitize_fn(exc)}{hint}. Retrying in {round(wait_time, 2)}s..."
+                f"{_sanitize_fn(e)}{hint}. Retrying in {wait_time:.2f}s..."
             )
             time.sleep(wait_time)
 
