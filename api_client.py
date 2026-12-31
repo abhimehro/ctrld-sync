@@ -369,7 +369,7 @@ def _retry_request(
             _parse_rate_limit_headers(response)
             response.raise_for_status()
             return response
-        except httpx.HTTPError as e:
+        except httpx.HTTPError as e:  # pylint: disable=invalid-name
             # SECURITY: Do not retry 4xx client errors (except 429); retries can trigger alerts or limits.
             if isinstance(e, httpx.HTTPStatusError):
                 _parse_rate_limit_headers(e.response)
